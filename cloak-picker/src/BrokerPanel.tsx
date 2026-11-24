@@ -763,13 +763,15 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     {children}
     </div>
     {exportRow && createPortal(<div className="brokerJsonOverlay">
-      <div ref={jsonDialogRef} tabIndex={-1} className="brokerJsonCard" role="dialog" aria-modal="true" aria-label="导出 JSON">
+      <div ref={jsonDialogRef} tabIndex={-1} className="brokerJsonCard" role="dialog" aria-modal="true" aria-label="导出 JSON" aria-busy={busy === "export-json"}>
       <div className="brokerJsonCardHeader"><div><strong>导出 JSON</strong><span>{exportRow.name}</span></div><button className="iconButton" type="button" disabled={disabled} aria-label="关闭导出 JSON" onClick={() => setExportRow(null)}>×</button></div>
       <label className="brokerJsonField">导出格式<select value={jsonFormat} onChange={(event) => setJsonFormat(event.target.value as BrokerJsonFormat)} disabled={disabled}>{jsonFormats.map((format) => <option value={format.value} key={format.value}>{format.label}</option>)}</select></label>
       {jsonFormat === "auth_json" && <p className="brokerJsonHint">适用于官方 Codex；上传到 CPA 时，请选择“CPA”格式。</p>}
       <label className="brokerJsonCheckbox"><input type="checkbox" checked={!preserveRefreshToken} onChange={(event) => setPreserveRefreshToken(!event.target.checked)} /><span>清空 refresh_token（推荐）</span></label>
       <p className={`brokerJsonNotice ${preserveRefreshToken ? "warning" : ""}`}>{preserveRefreshToken ? "未勾选清空：真实 refresh_token 会写入导出文件；导入 Cockpit/CPA 后可能产生第二个刷新者，仅用于明确迁移或离线备份。" : "已勾选清空：只导出 access token / id token；refresh_token 为空，由 NoTrace Broker 继续负责续期。"}</p>
-      <div className="brokerJsonActions"><button className="secondaryButton" type="button" disabled={disabled} onClick={() => setExportRow(null)}>取消</button><button className="primaryButton" type="button" disabled={disabled} onClick={() => void run("export-json", () => exportJson(exportRow))}><Download size={14} />保存 JSON</button></div>
+      {busy === "export-json" && <p className="brokerJsonHint" role="status"><Loader2 className="spin" size={13} />正在读取凭据并保存 JSON，请稍候…</p>}
+      {error && errorTarget === "export-json" && <p className="brokerJsonNotice warning" role="alert">{error}</p>}
+      <div className="brokerJsonActions"><button className="secondaryButton" type="button" disabled={disabled} onClick={() => setExportRow(null)}>取消</button><button className="primaryButton" type="button" disabled={disabled} onClick={() => void run("export-json", () => exportJson(exportRow))}>{busy === "export-json" ? <Loader2 className="spin" size={14} /> : <Download size={14} />}{busy === "export-json" ? "正在保存…" : "保存 JSON"}</button></div>
       </div>
     </div>, document.body)}
     {importPreview && createPortal(<div className="brokerJsonOverlay">

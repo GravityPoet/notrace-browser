@@ -16,6 +16,7 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     path::{Path, PathBuf},
+    sync::OnceLock,
     thread,
     time::Duration,
 };
@@ -26,6 +27,7 @@ struct Connection {
     endpoint: String,
     admin_key: String,
 }
+
 #[derive(Serialize)]
 pub struct BrokerAccountRow {
     pub name: String,
@@ -666,7 +668,7 @@ fn segment(value: &str) -> Result<String> {
         Err(CloakError::Auth("授权链编号无效".into()))
     }
 }
-fn validate_endpoint(endpoint: &str) -> Result<()> {
+fn validate_endpoint(endpoint: &str) -> Result<url::Url> {
     let url = url::Url::parse(endpoint).map_err(|_| CloakError::Auth("续期服务地址无效".into()))?;
     let local = url.scheme() == "http"
         && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
@@ -681,7 +683,7 @@ fn validate_endpoint(endpoint: &str) -> Result<()> {
             "请使用 HTTPS 地址或本机 SSH 隧道地址".into(),
         ));
     }
-    Ok(())
+    Ok(url)
 }
 
 fn write_user_export_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -726,13 +728,38 @@ fn write_user_export_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     result.map_err(|_| CloakError::Auth("导出 JSON 保存失败".into()))
 }
+// reqwest pools by origin. Keep loopback tunnel traffic separate from clients
+// using system proxies. Each request supplies its own current authorization.
+fn broker_http_client(endpoint: &url::Url) -> Result<Client> {
+    static DIRECT: OnceLock<Client> = OnceLock::new();
+    static PROXIED: OnceLock<Client> = OnceLock::new();
+    let local = matches!(
+        endpoint.host_str(),
+        Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+    );
+    let pool = if local { &DIRECT } else { &PROXIED };
+    if let Some(client) = pool.get() {
+        return Ok(client.clone());
+    }
+    let mut builder = Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .redirect(reqwest::redirect::Policy::none());
+    if local {
+        builder = builder.no_proxy();
+    }
+    let client = builder
+        .build()
+        .map_err(|_| CloakError::Auth("Broker 客户端不可用".into()))?;
+    Ok(pool.get_or_init(|| client).clone())
+}
+
 fn request<T: serde::de::DeserializeOwned>(
     c: &Connection,
     method: &str,
     path: &str,
     body: Option<Value>,
 ) -> Result<T> {
-    validate_endpoint(&c.endpoint)?;
+    let client = broker_http_client(&validate_endpoint(&c.endpoint)?)?;
     // Metadata polling must finish before the next reconnect attempt. Keep
     // longer deadlines for explicit OAuth/quota operations.
     let timeout = if method == "GET" && path == "/v1/admin/accounts" {
@@ -740,28 +767,15 @@ fn request<T: serde::de::DeserializeOwned>(
     } else {
         40
     };
-    let mut builder = Client::builder()
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(timeout))
-        .redirect(reqwest::redirect::Policy::none());
-    if url::Url::parse(&c.endpoint).ok().is_some_and(|url| {
-        matches!(
-            url.host_str(),
-            Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
-        )
-    }) {
-        builder = builder.no_proxy();
-    }
-    let client = builder
-        .build()
-        .map_err(|_| CloakError::Auth("Broker 客户端不可用".into()))?;
     let url = format!("{}{}", c.endpoint.trim_end_matches('/'), path);
     let mut request = if method == "POST" {
         client.post(url)
     } else {
         client.get(url)
     };
-    request = request.bearer_auth(&c.admin_key);
+    request = request
+        .timeout(Duration::from_secs(timeout))
+        .bearer_auth(&c.admin_key);
     if let Some(body) = body {
         request = request.json(&body);
     }

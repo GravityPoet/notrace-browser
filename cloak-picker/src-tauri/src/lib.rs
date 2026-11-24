@@ -884,26 +884,30 @@ async fn broker_import_json(
 
 #[tauri::command]
 async fn broker_export_json(
-    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     profile_id: String,
     account_name: String,
     format: String,
     include_refresh_token: bool,
 ) -> Result<BrokerJsonTransferSummary, String> {
+    let dialog = window
+        .dialog()
+        .file()
+        .add_filter("JSON 文件", &["json"])
+        .set_file_name(safe_json_component(&account_name));
+    #[cfg(desktop)]
+    let dialog = dialog.set_parent(&window);
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    dialog.save_file(move |selected| {
+        let _ = sender.try_send(selected);
+    });
+    let Some(selected) = receiver.recv().await.ok_or("保存面板异常关闭")? else {
+        return Err("已取消 JSON 导出".to_string());
+    };
+    let path = selected
+        .into_path()
+        .map_err(|err| format!("无法读取 JSON 保存路径：{err}"))?;
     run_blocking(move || {
-        let file_name = safe_json_component(&account_name);
-        let selected = app
-            .dialog()
-            .file()
-            .add_filter("JSON 文件", &["json"])
-            .set_file_name(file_name)
-            .blocking_save_file();
-        let Some(path) = selected else {
-            return Err("已取消 JSON 导出".to_string());
-        };
-        let path = path
-            .into_path()
-            .map_err(|err| format!("无法读取 JSON 保存路径：{err}"))?;
         core_broker_export_json(
             &config()?,
             &profile_id,
