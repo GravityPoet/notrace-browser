@@ -477,8 +477,12 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     if (mounted.current) { setClearImportedRefreshToken(false); setImportMode("manage"); setImportAccountIndex(0); setJsonFormat("auth_json"); setExportRow(null); setImportPreview(preview); }
   }
   async function exportJson(row: BrokerRow) {
+    // The native save panel owns the next interaction. Close this overlay
+    // before entering that flow so its success message never overlaps a stale
+    // export card during the final render.
+    if (mounted.current) setExportRow(null);
     const result = await call<BrokerJsonTransferSummary>("broker_export_json", { profileId: row.profile_id, accountName: row.name, format: jsonFormat, includeRefreshToken: preserveRefreshToken });
-    if (mounted.current) { setExportRow(null); setMessage(`${row.name} 的 ${jsonFormats.find((item) => item.value === jsonFormat)?.label ?? "JSON"} 已保存（${result.refresh_token_exported ? "包含 refresh_token" : "access-only"}）`); }
+    if (mounted.current) setMessage(`${row.name} 的 ${jsonFormats.find((item) => item.value === jsonFormat)?.label ?? "JSON"} 已保存（${result.refresh_token_exported ? "包含 refresh_token" : "access-only"}）`);
   }
   async function importCockpitAccess(row: BrokerRow) {
     setCockpitProfile(row.profile_id);

@@ -503,6 +503,30 @@ describe("统一授权续期窗口", () => {
     expect(document.body.textContent).toContain("Sub2API");
   });
 
+  it("closes the export card as soon as saving starts", async () => {
+    const remote = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 3, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: true, cpa_synced_generation: 3, cpa_sync_error: null, cockpit_synced_generation: null };
+    let finishExport!: (value: { path: string; format: string; account_count: number; refresh_token_exported: boolean }) => void;
+    const exportPending = new Promise<{ path: string; format: string; account_count: number; refresh_token_exported: boolean }>((resolve) => { finishExport = resolve; });
+    const call: AuthCall = async function call<T>(command: string): Promise<T> {
+      if (command === "broker_overview") return overview(remote) as T;
+      if (command === "broker_export_json") return exportPending as T;
+      return overview(remote) as T;
+    };
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => root?.render(createElement(BrokerPanel, { call })));
+    await settle();
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === "导出 JSON")?.click());
+    await settle();
+    const save = [...document.querySelectorAll("button")].find(candidate => candidate.textContent?.includes("保存 JSON"));
+    expect(save).toBeTruthy();
+    await act(async () => save?.click());
+    await settle();
+    expect(document.querySelector('[aria-label="导出 JSON"]')).toBeNull();
+    finishExport({ path: "/tmp/demo.json", format: "官方 auth.json", account_count: 1, refresh_token_exported: true });
+    await settle();
+    expect(document.body.textContent).toContain("demo@example.com 的 官方 auth.json 已保存");
+  });
+
   it.each([true, false])("reports delivery without claiming final Cockpit save (background requested: %s)", async (backgroundRequested) => {
     const remote = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 3, refresh_count: 0, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: false, cpa_synced_generation: null, cpa_sync_error: null, cockpit_synced_generation: null };
     const calls: Array<{ command: string; args?: unknown }> = [];
