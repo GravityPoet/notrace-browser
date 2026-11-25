@@ -28,6 +28,7 @@ commands.allow = [
   "broker_quota_snapshot",
   "broker_consume_quota_reset",
   "broker_refresh_account",
+  "broker_reset_identity",
   "broker_import_cockpit_access",
   "broker_set_cpa",
   "choose_broker_json_import_path",
