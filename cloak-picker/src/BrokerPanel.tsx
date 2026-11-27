@@ -370,7 +370,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     }
     if (mounted.current) {
       setIdentityResetTarget(null);
-      setMessage(brokerConnected ? "新的授权账号已接入 Broker，请按需同步到 CPA" : "新的授权账号已保存");
+      setMessage(shouldPushToBroker ? "新的授权账号已接入 Broker，请按需同步到 CPA" : "新的授权账号已保存");
     }
   }
   async function updateCpa(row: BrokerRow, enabled: boolean) {
