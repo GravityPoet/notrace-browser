@@ -52,7 +52,7 @@ assert home.name in ('.pending-login','.pending-refresh')
 def emit(v): print(json.dumps(v),flush=True)
 def jwt(v): return 'synthetic.'+base64.urlsafe_b64encode(json.dumps(v).encode()).decode().rstrip('=')+'.signature'
 def save():
- email='wrong@example.com' if mode=='wrong' else 'alpha@example.com'
+ email='wrong@example.com' if mode=='wrong' else ('replacement@example.com' if mode=='replacement' else 'alpha@example.com')
  access=jwt({'exp':int(time.time())+864000,'https://api.openai.com/profile':{'email':email},'https://api.openai.com/auth':{'chatgpt_plan_type':'plus'}})
  tokens={"_".join(("access", "token")):access,"_".join(("id", "token")):jwt({'email':email,'exp':1}),"_".join(("refresh", "token")):'synthetic-new-refresh','account_id':'synthetic-account'}
  data={'auth_mode':'chatgpt','tokens':tokens}
@@ -364,6 +364,9 @@ fn wrong_account_does_not_overwrite_existing_auth() {
     )
     .is_err());
     assert_eq!(old, fs::read(f.home.join("auth.json")).unwrap());
+    let status = auth_status(&f.config, &f.name).unwrap();
+    assert_eq!(status.state, AuthState::ReauthRequired);
+    assert_eq!(status.message.as_deref(), Some(Failure::Identity.message()));
 }
 #[test]
 fn cancellation_keeps_existing_auth_and_cleans_pending_login() {
@@ -397,7 +400,8 @@ fn reset_account_auth_detaches_identity_without_removing_browser_profile() {
     let profile_id = crate::read_account(&f.config, &f.name).unwrap().profile_id;
     let status = crate::reset_account_auth(&f.config, &f.name).unwrap();
     assert_eq!(status.state, AuthState::Missing);
-    assert!(!f.home.exists());
+    assert!(f.home.exists());
+    assert!(policy(&f.home).unwrap().identity_detached);
     assert!(f.config.profile_dir(&f.name).exists());
     let recovery = f
         .config
@@ -413,6 +417,29 @@ fn reset_account_auth_detaches_identity_without_removing_browser_profile() {
         .unwrap()
         .email
         .is_none());
+}
+
+#[test]
+fn detached_identity_can_bind_a_different_email_after_reset() {
+    let f = Fixture::new();
+    f.seed(now() + 864000);
+    crate::reset_account_auth(&f.config, &f.name).unwrap();
+
+    let status = login_with(
+        &f.config,
+        &f.name,
+        &f.provider("replacement"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    )
+    .unwrap();
+
+    assert_eq!(status.email.as_deref(), Some("replacement@example.com"));
+    assert!(!policy(&f.home).unwrap().identity_detached);
+    assert_eq!(
+        auth_status(&f.config, &f.name).unwrap().state,
+        AuthState::Connected
+    );
 }
 
 #[test]

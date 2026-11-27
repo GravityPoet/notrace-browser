@@ -346,6 +346,10 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     }
   }
   async function resetIdentityAndReauthorize(row: BrokerRow) {
+    const running = await call<boolean>("account_is_running", { name: row.name });
+    if (running) {
+      throw new Error("账号正在运行，请先关闭浏览器窗口后再切换授权账号");
+    }
     const result = await call<{ old_email: string; cpa_archived_files: number }>("broker_reset_identity", { name: row.name });
     await read();
     if (mounted.current) {
@@ -354,8 +358,14 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
         : "旧授权已清理，正在打开新的授权页面…");
     }
     await browserLogin(row);
-    if (brokerConnected) {
-      await call("broker_push_account", { name: row.name });
+    const shouldPushToBroker = overviewRef.current?.connected ?? brokerConnected;
+    if (shouldPushToBroker) {
+      try {
+        await call("broker_push_account", { name: row.name });
+      } catch (caught) {
+        try { await read(); } catch { /* Keep the original handoff failure visible. */ }
+        throw caught;
+      }
       await read();
     }
     if (mounted.current) {
@@ -727,7 +737,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
           </>}</div>
         </div>
         {identityResetTarget === row.profile_id && <div className="brokerQuotaResetConfirm" role="group" aria-label="确认切换授权账号">
-          <p>将保留浏览器环境、账号名称、代理和备注，清理当前本机/Broker 授权绑定，并把旧凭据放入受保护恢复区。CPA 的 access-only 文件也会归档，随后打开授权页面选择新的 OAuth 账号。</p>
+          <p>将保留浏览器环境、账号名称、代理和备注，清理当前本机/Broker 授权绑定，并把旧凭据放入受保护恢复区。CPA 的 access-only 文件也会归档，随后打开授权页面选择新的 OAuth 账号。如果该账号浏览器正在运行，请先关闭窗口再确认。</p>
           <button type="button" className="secondaryButton" disabled={disabled} onClick={() => setIdentityResetTarget(null)}>取消</button>
           <button type="button" className="primaryButton" disabled={disabled || browserBusy || (!brokerConnected && Boolean(row.remote))} onClick={() => void run(row.profile_id, () => resetIdentityAndReauthorize(row))}>{busy === row.profile_id ? <Loader2 className="spin" size={14} /> : <KeyRound size={14} />}{busy === row.profile_id ? "正在切换…" : "确认清理并重新授权"}</button>
         </div>}

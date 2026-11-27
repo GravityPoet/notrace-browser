@@ -172,6 +172,12 @@ struct AuthPolicy {
     #[serde(default)]
     authority: AuthAuthority,
     enabled: bool,
+    /// Set only after the user explicitly detached this environment from its
+    /// previous OAuth identity. While set, the next login may bind any new
+    /// ChatGPT identity instead of treating an email-shaped environment name
+    /// as an immutable identity claim.
+    #[serde(default)]
+    identity_detached: bool,
     last_refresh_at: Option<u64>,
     next_retry_at: Option<u64>,
     failures: u32,
@@ -384,6 +390,7 @@ fn successful_policy(home: &Path, enable: bool) -> Result<()> {
     let mut p = policy(home)?;
     if enable {
         p.enabled = true;
+        p.identity_detached = false;
     }
     p.last_refresh_at = Some(now());
     p.error = None;
@@ -536,6 +543,7 @@ pub(crate) fn with_imported_broker_handoff<T>(
     p.enabled = false;
     save_policy(&home, &p)?;
     let result = send()?;
+    p.identity_detached = false;
     p.next_retry_at = None;
     p.error = None;
     p.failures = 0;
@@ -572,7 +580,9 @@ pub fn remove_account_auth(config: &CloakConfig, name: &str) -> Result<()> {
         }
         crate::sync_directory(&recovery)?;
     }
-    crate::sync_directory(root)?;
+    if root.is_dir() {
+        crate::sync_directory(root)?;
+    }
     Ok(())
 }
 
@@ -581,15 +591,19 @@ pub fn remove_account_auth(config: &CloakConfig, name: &str) -> Result<()> {
 /// directory so a cancelled identity switch does not destroy the old grant.
 pub fn reset_account_auth(config: &CloakConfig, name: &str) -> Result<AuthStatus> {
     let home = auth_home(config, name, false)?;
-    if !home.exists() {
-        return status_at(&home, name);
-    }
     let root = home
         .parent()
         .ok_or_else(|| CloakError::Auth("授权目录层级无效".into()))?;
     reject_symlink(root)?;
+    if !root.exists() {
+        fs::create_dir_all(root)?;
+        crate::secure_dir(root)?;
+    }
     let _login_lock = lock(&root.join(".login.lock"))?;
-    let _operation_lock = lock(&home.join(".operation.lock"))?;
+    let _operation_lock = home
+        .exists()
+        .then(|| lock(&home.join(".operation.lock")))
+        .transpose()?;
     let recovery = root.join(".recovery");
     reject_symlink(&recovery)?;
     fs::create_dir_all(&recovery)?;
@@ -601,13 +615,36 @@ pub fn reset_account_auth(config: &CloakConfig, name: &str) -> Result<AuthStatus
         suffix = suffix.saturating_add(1);
         destination = recovery.join(format!("{}-{}-{}", profile_id, now(), suffix));
     }
-    fs::rename(&home, &destination)?;
-    crate::sync_directory(root)?;
-    crate::sync_directory(&recovery)?;
-    status_at(&home, name)
+    if home.exists() {
+        fs::rename(&home, &destination)?;
+        crate::sync_directory(root)?;
+        crate::sync_directory(&recovery)?;
+    }
+    // Keep an explicit detached marker in the fresh auth home. This lets the
+    // next login choose a different email even when the environment name is
+    // itself an old email address, while ordinary first-time login remains
+    // bound by the existing name check.
+    let fresh_home = auth_home(config, name, true)?;
+    let mut detached = policy(&fresh_home)?;
+    detached.identity_detached = true;
+    detached.authority = AuthAuthority::NoTrace;
+    detached.enabled = false;
+    detached.error = None;
+    detached.failures = 0;
+    detached.next_retry_at = None;
+    save_policy(&fresh_home, &detached)?;
+    status_at(&fresh_home, name)
 }
 
-fn ensure_identity(name: &str, old: Option<&Credentials>, new: &Credentials) -> AuthResult<()> {
+fn ensure_identity(
+    name: &str,
+    old: Option<&Credentials>,
+    new: &Credentials,
+    identity_detached: bool,
+) -> AuthResult<()> {
+    if identity_detached {
+        return Ok(());
+    }
     let expected = old
         .and_then(|c| c.email.as_deref())
         .or_else(|| name.contains('@').then_some(name));
@@ -721,7 +758,7 @@ fn refresh_with(config: &CloakConfig, name: &str, binary: &Path) -> Result<AuthS
         if let Ok(Some(candidate)) = Credentials::read(&pending) {
             if candidate.digest != previous.digest
                 && candidate.expires_at > now()
-                && ensure_identity(name, Some(&previous), &candidate).is_ok()
+                && ensure_identity(name, Some(&previous), &candidate, false).is_ok()
             {
                 promote(&home, &candidate)?;
                 successful_policy(&home, false)?;
@@ -763,7 +800,7 @@ fn refresh_with(config: &CloakConfig, name: &str, binary: &Path) -> Result<AuthS
     // This is the recovery path; returning to the previous token would lose the rotation.
     if let Ok(Some(candidate)) = candidate.as_ref() {
         if candidate.digest != previous.digest && candidate.expires_at > now().saturating_add(60) {
-            if let Err(e) = ensure_identity(name, Some(&previous), candidate) {
+            if let Err(e) = ensure_identity(name, Some(&previous), candidate, false) {
                 failed_policy(&home, e)?;
                 return status_at(&home, name);
             }
@@ -963,6 +1000,7 @@ fn login_with_progress(
     })?;
     let _lock = lock(&home.join(".operation.lock"))?;
     let previous = Credentials::read(&home).ok().flatten();
+    let identity_detached = policy(&home)?.identity_detached;
     let pending = home.join(".pending-login");
     if pending.exists() {
         cleanup_pending(&pending)?;
@@ -1006,7 +1044,7 @@ fn login_with_progress(
         // durable. Some providers emit the success event before their file
         // writer finishes; dropping the child here would kill that write.
         drop(rpc);
-        ensure_identity(name, previous.as_ref(), &candidate)?;
+        ensure_identity(name, previous.as_ref(), &candidate, identity_detached)?;
         if candidate.expires_at <= now() {
             return Err(Failure::Credentials);
         }
@@ -1029,6 +1067,11 @@ fn login_with_progress(
         }
         Err(error) => {
             cleanup_pending(&pending)?;
+            if error == Failure::Identity {
+                // Preserve the actionable mismatch across a panel reload so
+                // the user can still reach the explicit identity-switch path.
+                failed_policy(&home, error)?;
+            }
             Err(error.into())
         }
     }

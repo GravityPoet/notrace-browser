@@ -354,6 +354,29 @@ describe("统一授权续期窗口", () => {
     expect(calls).toContain("broker_push_account");
   });
 
+  it("blocks identity reset before touching credentials when the browser is running", async () => {
+    const remote: BrokerMetadata = { key: "profile-1", email: "old@example.com", account_id: "acct-old", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 3, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: true, cpa_synced_generation: 3, cpa_sync_error: null, cockpit_synced_generation: null };
+    const data = overview(remote);
+    data.accounts[0].local = { ...local, message: "授权账号与所选账号不匹配，原有凭证保持不变", state: "reauth_required" };
+    const calls: string[] = [];
+    const call: AuthCall = async function call<T>(command: string): Promise<T> {
+      calls.push(command);
+      if (command === "broker_overview") return data as T;
+      if (command === "account_is_running") return true as T;
+      if (command === "active_account_auth") return null as T;
+      return null as T;
+    };
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1" })));
+    await settle();
+    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "切换授权账号")?.click());
+    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "确认清理并重新授权")?.click());
+    await settle();
+    expect(calls).toContain("account_is_running");
+    expect(calls).not.toContain("broker_reset_identity");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("请先关闭浏览器窗口");
+  });
+
   it("returns a reauthorized account to explicit CPA synchronization", async () => {
     let remote: BrokerMetadata = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 1, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: true, cpa_synced_generation: 1, cpa_sync_error: null, cockpit_synced_generation: null };
     const cpaCalls: Array<Record<string, unknown> | undefined> = [];
