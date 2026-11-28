@@ -4,15 +4,18 @@
 pub async fn foreground_pid(app: &tauri::AppHandle) -> Option<i32> {
     #[cfg(target_os = "macos")]
     {
-        let (sender, mut receiver) = tauri::async_runtime::channel(1);
+        let (sender, receiver) = std::sync::mpsc::channel();
         app.run_on_main_thread(move || {
             let pid = objc2_app_kit::NSWorkspace::sharedWorkspace()
                 .frontmostApplication()
                 .map(|application| application.processIdentifier());
-            let _ = sender.try_send(pid);
+            let _ = sender.send(pid);
         })
         .ok()?;
-        receiver.recv().await.flatten()
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .ok()
+            .flatten()
     }
     #[cfg(not(target_os = "macos"))]
     {

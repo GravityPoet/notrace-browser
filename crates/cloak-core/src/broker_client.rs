@@ -18,9 +18,11 @@ use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
+
+const COCKPIT_IMPORT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Serialize, Deserialize)]
 struct Connection {
@@ -233,7 +235,7 @@ pub fn broker_import_cockpit_access(
         }
         let did_open = std::cell::Cell::new(false);
         let result =
-            import_cockpit_access(config, profile_id, Duration::from_secs(45), |deep_link| {
+            import_cockpit_access(config, profile_id, COCKPIT_IMPORT_TIMEOUT, |deep_link| {
                 let opened = Command::new("/usr/bin/open")
                     .arg("-g")
                     .arg("-j")
@@ -263,9 +265,11 @@ fn import_cockpit_access(
     timeout: Duration,
     open: impl FnOnce(&str) -> Result<()>,
 ) -> Result<BrokerCockpitImportSummary> {
+    let deadline = Instant::now() + timeout;
     let connection = load(config)?.ok_or_else(|| CloakError::Auth("请先连接 Broker".into()))?;
     let key = segment(profile_id)?;
-    let accounts: Vec<BrokerMetadata> = request(&connection, "GET", "/v1/admin/accounts", None)?;
+    let accounts: Vec<BrokerMetadata> =
+        request_before_deadline(&connection, "GET", "/v1/admin/accounts", None, deadline)?;
     let metadata = accounts
         .into_iter()
         .find(|value| value.key == profile_id)
@@ -276,11 +280,12 @@ fn import_cockpit_access(
     ) {
         return Err(CloakError::Auth("授权已失效，需要重新授权".into()));
     }
-    let credential: AccessCredential = request(
+    let credential: AccessCredential = request_before_deadline(
         &connection,
         "GET",
         &format!("/v1/admin/accounts/{key}/credential"),
         None,
+        deadline,
     )?;
     if !credential.refresh_token.is_empty() {
         return Err(CloakError::Auth(
@@ -306,7 +311,11 @@ fn import_cockpit_access(
         BrokerJsonFormat::CockpitTools,
         false,
     )?);
-    let handed_off = serve_cockpit_import(payload, timeout, open)?;
+    let handed_off = serve_cockpit_import(
+        payload,
+        deadline.saturating_duration_since(Instant::now()),
+        open,
+    )?;
     if !handed_off {
         return Err(CloakError::Auth(
             "Cockpit 未在有效期内读取导入包，未确认导入".into(),
@@ -759,7 +768,6 @@ fn request<T: serde::de::DeserializeOwned>(
     path: &str,
     body: Option<Value>,
 ) -> Result<T> {
-    let client = broker_http_client(&validate_endpoint(&c.endpoint)?)?;
     // Metadata polling must finish before the next reconnect attempt. Keep
     // longer deadlines for explicit OAuth/quota operations.
     let timeout = if method == "GET" && path == "/v1/admin/accounts" {
@@ -767,15 +775,38 @@ fn request<T: serde::de::DeserializeOwned>(
     } else {
         40
     };
+    request_with_timeout(c, method, path, body, Duration::from_secs(timeout))
+}
+
+fn request_before_deadline<T: serde::de::DeserializeOwned>(
+    c: &Connection,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    deadline: Instant,
+) -> Result<T> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(CloakError::Auth("Cockpit 导入超时，请重试".into()));
+    }
+    request_with_timeout(c, method, path, body, remaining)
+}
+
+fn request_with_timeout<T: serde::de::DeserializeOwned>(
+    c: &Connection,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    timeout: Duration,
+) -> Result<T> {
+    let client = broker_http_client(&validate_endpoint(&c.endpoint)?)?;
     let url = format!("{}{}", c.endpoint.trim_end_matches('/'), path);
     let mut request = if method == "POST" {
         client.post(url)
     } else {
         client.get(url)
     };
-    request = request
-        .timeout(Duration::from_secs(timeout))
-        .bearer_auth(&c.admin_key);
+    request = request.timeout(timeout).bearer_auth(&c.admin_key);
     if let Some(body) = body {
         request = request.json(&body);
     }

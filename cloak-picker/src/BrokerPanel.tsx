@@ -498,15 +498,19 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     setCockpitProfile(row.profile_id);
     const endpointAtStart = overviewRef.current?.endpoint ?? null;
     setCockpitDeliveries(current => { const next = { ...current }; delete next[row.profile_id]; return next; });
+    let handedOff = false;
     try {
       const result = await call<BrokerCockpitImportSummary>("broker_import_cockpit_access", { profileId: row.profile_id });
       if (!result.handed_off) throw new Error("Cockpit 尚未读取导入包，未确认导入");
+      handedOff = true;
       if (mounted.current && overviewRef.current?.endpoint === endpointAtStart) {
         setCockpitDeliveries(current => ({ ...current, [row.profile_id]: { endpoint: endpointAtStart, generation: result.generation } }));
         setMessage(`${result.email}：Cockpit 已接收凭据，将继续保存并读取一次额度；官方未回传最终结果，不必重复点击。${result.background_requested ? "" : result.background_note ?? "系统未确认窗口隐藏，可手动切回。"}`);
       }
     } finally {
-      try { await read(); } catch { /* Keep the handoff result or original failure visible. */ }
+      if (handedOff) {
+        try { await read(); } catch { /* Keep the handoff result visible when status refresh fails. */ }
+      }
       if (mounted.current) setCockpitProfile(null);
     }
   }

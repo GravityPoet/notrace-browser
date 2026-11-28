@@ -613,9 +613,11 @@ describe("统一授权续期窗口", () => {
     expect(findButton()?.disabled).toBe(true);
     expect(findButton()?.textContent).toContain("导入中…");
     expect(commands.filter(command => command === "broker_import_cockpit_access")).toHaveLength(1);
+    expect(commands.filter(command => command === "broker_overview")).toHaveLength(1);
     await act(async () => rejectImport?.(new Error("Cockpit 未在有效期内读取导入包，未确认导入")));
     await settle();
     expect(findButton()?.disabled).toBe(false);
+    expect(commands.filter(command => command === "broker_overview")).toHaveLength(1);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("未确认导入");
     expect(document.body.textContent).not.toContain("Cockpit 已接收凭据");
     expect(document.body.textContent).not.toContain("已接收 · 保存待确认");

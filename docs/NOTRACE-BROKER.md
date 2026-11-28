@@ -165,7 +165,9 @@ Picker performs at most three later read-only main-loop observations. An
 already-hidden result is accepted; otherwise the specific window failure is
 shown without changing the successful credential delivery result.
 The JSON bundle stays in memory and is served once from `127.0.0.1` on a random
-port and a 192-bit random path, for at most 45 seconds. Invalid paths, browser
+port and a 192-bit random path, for at most 15 seconds. Broker reads and the
+Cockpit handoff share this total deadline, so a failed import cannot leave the
+Picker waiting through multiple serial request timeouts. Invalid paths, browser
 origins, unexpected Host headers and non-GET requests cannot consume it. No
 temporary credential file, raw-token URL, clipboard copy, private Cockpit
 database edit or Broker consumer acknowledgement is used.

@@ -296,6 +296,36 @@ fn cockpit_import_link_expires_and_opener_failure_closes_listener() {
 }
 
 #[test]
+fn cockpit_import_broker_reads_use_the_remaining_total_deadline() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let provider = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 4096];
+        let _ = stream.read(&mut request).unwrap();
+        thread::sleep(Duration::from_millis(400));
+    });
+    let start = Instant::now();
+    let result: Result<Value> = request_before_deadline(
+        &Connection {
+            endpoint,
+            admin_key: "synthetic-test-key-0000000000000000".into(),
+        },
+        "GET",
+        "/v1/admin/accounts/synthetic-profile/credential",
+        None,
+        Instant::now() + Duration::from_millis(100),
+    );
+    assert!(result.is_err());
+    assert!(
+        start.elapsed() < Duration::from_millis(300),
+        "bounded Broker read took {:?}",
+        start.elapsed()
+    );
+    provider.join().unwrap();
+}
+
+#[test]
 fn cockpit_loopback_rejects_wrong_path_origin_host_and_method_then_is_single_use() {
     let (tx, rx) = mpsc::channel();
     let receiver = thread::spawn(move || {
