@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "reviewed_at": "2026-11-14",
+  "reviewed_at": "2026-11-28",
   "platform": "macos",
   "wrapper": {
     "package": "cloakbrowser",
-    "approved_versions": ["0.7.2"],
+    "approved_versions": ["0.7.3"],
     "node": "^20.19.0 || >=22.12.0",
     "license": "MIT",
-    "integrity": "sha512-arAD+uZzfj8+xwraLEPUzz9DfsMA7vV7HD+WtgtVoDfQXnmSlKqDWp2dUCnBKrK5nNS32DWfQX1TEuWaKIKdfw==",
-    "upstream_git_head": "1a145dbb90a26d6dd223c7642cb49fb9c850f22c",
+    "integrity": "sha512-OAWThciCtQlnMniu5mmpQLuLejdKU8/O34/au/y3eBHHVeYpiN/LLAxityYxhQoitTpPeGx5Pv4OahTkZ2iijg==",
+    "upstream_git_head": "fa3716eaf83b30fed46cf4b6bc5de01c3e4ce564",
     "dependencies": {
       "tar": "^7.0.0"
     },
@@ -74,7 +74,7 @@
       "status": "approved",
       "identity_mode": "native-engine",
       "runtime_modes": ["source-cache", "local-tcc-runtime"],
-      "notes": "Official macOS ARM64 Stable published on 2026-11-03 UTC. The exact 156 self-baseline records the stable macOS Canvas export/readback difference. Staging and promotion require fresh wrapper 0.7.2 license-aware download, signed manifest/hash verification, local contract, headed live challenge and native Picker E2E gates. Retain official 155 and 154 for rollback."
+      "notes": "Official macOS ARM64 Stable published on 2026-11-03 UTC. The exact 156 self-baseline records the stable macOS Canvas export/readback difference. Staging and promotion require fresh wrapper 0.7.3 license-aware download, signed manifest/hash verification, local contract, headed live challenge and native Picker E2E gates. Retain official 155 and 154 for rollback."
     }
   ]
 }
