@@ -2257,4 +2257,23 @@ describe("Cloak Picker cross-account and failure-state regressions", () => {
     expect(empty?.textContent).toContain("账号列表加载失败");
     expect(empty?.textContent).not.toContain("暂无活跃账号");
   });
+
+  it("shows loading instead of an empty state before the first account read completes", async () => {
+    await act(async () => {
+      root?.unmount();
+    });
+    root = createRoot(container!);
+    await act(async () => {
+      root?.render(createElement(App));
+    });
+
+    const list = document.querySelector<HTMLElement>(".accountList");
+    expect(list?.getAttribute("aria-busy")).toBe("true");
+    expect(list?.textContent).toContain("正在读取账号列表");
+    expect(list?.textContent).not.toContain("暂无活跃账号");
+
+    await settle(300);
+    expect(list?.getAttribute("aria-busy")).toBe("false");
+    expect(list?.querySelector(".accountRow")).not.toBeNull();
+  });
 });

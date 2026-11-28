@@ -2328,6 +2328,14 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.accountLoadingState {
+  color: var(--accent);
+}
+
+.accountLoadingState strong {
+  color: var(--text);
+}
+
 .crashState {
   display: grid;
   place-items: center;

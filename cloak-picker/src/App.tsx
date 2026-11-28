@@ -603,6 +603,7 @@ export default function App() {
   // Kept apart from `error`, which auto-dismisses after five seconds: a failed
   // list load has to stay on screen because it changes what the list means.
   const [loadError, setLoadError] = useState<string>("");
+  const [accountsLoading, setAccountsLoading] = useState(true);
   const [plan, setPlan] = useState<LaunchPlan | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [bulkSelectionMode, setBulkSelectionMode] = useState(false);
@@ -746,6 +747,7 @@ export default function App() {
 
   async function refresh(preferredName?: string, view: AccountView = accountView, preferredAccount?: Account) {
     setError("");
+    setAccountsLoading(true);
     let nextActiveAccounts: Account[];
     let nextTrashedAccounts: Account[];
     try {
@@ -758,6 +760,8 @@ export default function App() {
       // used to leave a silently stale list with no message at all.
       setLoadError(errorMessage(caught));
       return;
+    } finally {
+      setAccountsLoading(false);
     }
     setLoadError("");
     // A successful create/restore can race the list watcher by one tick. Keep
@@ -2940,6 +2944,7 @@ export default function App() {
   const accountCountLabel = `${activeAccounts.length} 活跃 · ${trashedAccounts.length} 回收站`;
   const emptyTitle = hasAccountSearch || authorizationFilter !== "all" ? "没有匹配账号" : accountView === "trash" ? "回收站为空" : "暂无活跃账号";
   const emptyAction = hasAccountSearch || authorizationFilter !== "all" ? "清除筛选" : accountView !== "trash" ? "新建账号" : "查看活跃";
+  const accountListLoading = accountsLoading && activeAccounts.length === 0 && trashedAccounts.length === 0 && !loadError;
   const proxyLabel = selected ? middleTruncate(selected.proxy_display, 48) : "";
   const statusLabel = selected?.trashed ? "已移入回收站" : "活跃";
 
@@ -3264,7 +3269,11 @@ export default function App() {
           </div>
 
           <div className="sidebarListToolbar">
-            <span className="accountListSummary" role="status">显示 {visibleAccounts.length} / {accounts.length} 个{accountView === "trash" ? "回收站" : accountView === "active" ? "活跃" : "全环境"}账号{authorizationFilter !== "all" ? ` · ${authorizationFilter === "authorized" ? "已授权" : authorizationFilter === "reauth_required" ? "需重新授权" : "未授权"}` : ""}</span>
+            <span className="accountListSummary" role="status" aria-live="polite">
+              {accountListLoading
+                ? "正在读取账号列表…"
+                : `显示 ${visibleAccounts.length} / ${accounts.length} 个${accountView === "trash" ? "回收站" : accountView === "active" ? "活跃" : "全环境"}账号${authorizationFilter !== "all" ? ` · ${authorizationFilter === "authorized" ? "已授权" : authorizationFilter === "reauth_required" ? "需重新授权" : "未授权"}` : ""}`}
+            </span>
             <label className="brokerSort"><ArrowDownUp size={12} /><select aria-label="账号排序方式" value={accountSort} disabled={bulkSelectionMode} onChange={event => setAccountSort(event.target.value as BrokerAccountSort)}>
               <option value="default">默认顺序</option><option value="recent">最近授权/续期</option><option value="expiry">凭据到期</option><option value="name">邮箱名称</option>
             </select></label>
@@ -3275,6 +3284,7 @@ export default function App() {
             id={`cloak-account-${accountView}-panel`}
             ref={accountListRef}
             role="tabpanel"
+            aria-busy={accountsLoading}
             tabIndex={0}
           >
             {bulkSelectionMode ? (
@@ -3430,7 +3440,13 @@ export default function App() {
                 </button>
               </div>
             ) : null}
-            {visibleAccounts.length === 0 && loadError ? (
+            {accountListLoading ? (
+              <div className="emptyState accountLoadingState" role="status" aria-live="polite">
+                <Loader2 aria-hidden="true" className="spin" size={24} />
+                <strong>正在读取账号列表…</strong>
+                <p className="emptyStateDetail">正在读取活跃账号和回收站，请稍候。</p>
+              </div>
+            ) : visibleAccounts.length === 0 && loadError ? (
               // "暂无活跃账号" next to a full disk of accounts is a lie, and the
               // error toast has already auto-dismissed by the time anyone looks.
               <div className="emptyState">
