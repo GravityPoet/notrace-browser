@@ -115,7 +115,11 @@ int main(int argc, char **argv) {
         [fixture performSelector:@selector(report:) withObject:@"ready" afterDelay:0.3];
         if ([NSProcessInfo.processInfo.environment[@"CLOAK_AUTH_TEST_TIMED"] isEqual:@"1"]) {
             NSArray *actions = @[@"hide", @"show", @"minimize", @"show", @"close"];
-            NSArray *delays = @[@6, @8, @9, @11, @13];
+            // Leave a real post-restore window for the Picker's native E2E
+            // checkpoint. The driver performs its first liveness assertion
+            // after the app-server reports the browser open; a close at 13s
+            // could race that assertion on a slow launch.
+            NSArray *delays = @[@4, @6, @8, @10, @16];
             for (NSUInteger i = 0; i < actions.count; i++) [fixture performSelector:@selector(perform:) withObject:actions[i] afterDelay:[delays[i] doubleValue]];
         } else {
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
