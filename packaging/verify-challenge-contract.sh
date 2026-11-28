@@ -229,8 +229,20 @@ if LC_ALL=C grep -aq "沉浸式翻译" "$tmpdir/bash-dry-run.txt"; then
 fi
 
 selftest_args=(--pair --headless --quiet --result-file "$tmpdir/report.json")
-if [[ -n "${CLOAK_CANVAS_BASELINE_REPORT:-}" ]]; then
-  selftest_args+=(--canvas-baseline "$CLOAK_CANVAS_BASELINE_REPORT")
+canvas_baseline_report="${CLOAK_CANVAS_BASELINE_REPORT:-}"
+if [[ -z "$canvas_baseline_report" ]]; then
+  engine_name="$(basename "$engine_dir")"
+  if [[ "$engine_name" =~ ^chromium-([0-9]+([.][0-9]+){3,4})(-pro)?(-notrace)?$ ]]; then
+    candidate_version="${BASH_REMATCH[1]}"
+    candidate_gate_dir="$HOME/.cloakbrowser/update-gates/$engine_name"
+    default_baseline="$candidate_gate_dir/baseline-${candidate_version}-contract-headless.json"
+    if [[ -f "$default_baseline" ]]; then
+      canvas_baseline_report="$default_baseline"
+    fi
+  fi
+fi
+if [[ -n "$canvas_baseline_report" ]]; then
+  selftest_args+=(--canvas-baseline "$canvas_baseline_report")
 fi
 node "$ROOT/selftest/run-selftest.mjs" "${selftest_args[@]}"
 
