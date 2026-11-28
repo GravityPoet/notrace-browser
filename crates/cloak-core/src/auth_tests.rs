@@ -562,7 +562,11 @@ fn closing_auth_browser_preserves_credentials_cleans_pending_and_allows_retry() 
     )
     .unwrap_err();
     assert!(error.to_string().contains("授权浏览器已关闭"));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(
+        started.elapsed() < BROWSER_CALLBACK_GRACE + Duration::from_secs(5),
+        "closed browser took longer than its callback grace budget: {:?}",
+        started.elapsed()
+    );
     assert_eq!(old, fs::read(f.home.join("auth.json")).unwrap());
     assert!(!f.home.join(".pending-login").exists());
     assert!(login_with(

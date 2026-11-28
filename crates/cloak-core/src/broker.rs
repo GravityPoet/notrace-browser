@@ -411,15 +411,11 @@ impl BrokerStore {
             random_suffix(),
         ));
         reject_link(&archive_path)?;
-        if let Err(error) = fs::rename(&path, &archive_path) {
+        if fs::rename(&path, &archive_path).is_err() {
             for (source, destination) in moved_cpa.iter().rev() {
                 let _ = fs::rename(destination, source);
             }
-            return Err(if error.kind() == std::io::ErrorKind::PermissionDenied {
-                BrokerError::Storage
-            } else {
-                BrokerError::Storage
-            });
+            return Err(BrokerError::Storage);
         }
         crate::sync_directory(&archive_root).map_err(|_| BrokerError::Storage)?;
         crate::sync_directory(&self.config.root.join("accounts"))
@@ -489,15 +485,11 @@ impl BrokerStore {
                 filename
             ));
             reject_link(&destination)?;
-            if let Err(error) = fs::rename(&source, &destination) {
+            if fs::rename(&source, &destination).is_err() {
                 for (rollback_source, rollback_destination) in moved.iter().rev() {
                     let _ = fs::rename(rollback_destination, rollback_source);
                 }
-                return Err(if error.kind() == std::io::ErrorKind::PermissionDenied {
-                    BrokerError::Storage
-                } else {
-                    BrokerError::Storage
-                });
+                return Err(BrokerError::Storage);
             }
             moved.push((source, destination));
         }
