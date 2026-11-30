@@ -26,6 +26,23 @@ async function render(call: AuthCall) {
 }
 
 describe("续期服务自动重连", () => {
+  it("keeps configured connection fields hidden until the user chooses to edit", async () => {
+    const connectedOverview: BrokerOverview = { ...data, connected: true, message: null };
+    const call: AuthCall = async <T,>(command: string): Promise<T> => {
+      if (command === "broker_overview") return connectedOverview as T;
+      return null as T;
+    };
+    await render(call);
+    expect(document.body.textContent).toContain("续期服务已连接");
+    expect(document.body.textContent).not.toContain("管理密钥");
+    expect(document.querySelector('[aria-label="Broker 地址"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Broker 管理密钥"]')).toBeNull();
+    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "更换连接")?.click());
+    expect(document.querySelector('[aria-label="Broker 地址"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Broker 管理密钥"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Broker 管理密钥"]')?.getAttribute("placeholder")).toBe("输入新的管理密钥");
+  });
+
   it("recovers every five seconds and reenables authorization without starting OAuth", async () => {
     vi.useFakeTimers();
     let connected = false;

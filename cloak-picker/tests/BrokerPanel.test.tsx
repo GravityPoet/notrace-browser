@@ -513,7 +513,19 @@ describe("统一授权续期窗口", () => {
     const remote = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 3, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: false, cpa_synced_generation: null, cpa_sync_error: null, cockpit_synced_generation: null };
     let data = overview(remote);
     const changes: BrokerOverview[] = [];
-    const call: AuthCall = async function call<T>(command: string): Promise<T> { return command === "broker_overview" ? data as T : null as T; };
+    const call: AuthCall = async function call<T>(command: string): Promise<T> {
+      if (command === "broker_overview") return data as T;
+      if (command === "broker_quota_snapshot") return {
+        account_id: remote.account_id,
+        email: remote.email,
+        fetched_at: 1_899_000_000,
+        generation: remote.generation,
+        windows: [],
+        reset_count: null,
+        reset_count_available: false,
+      } as T;
+      return null as T;
+    };
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
     await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1", onOverviewChange: data => changes.push(data) })));
     await settle();
@@ -521,7 +533,7 @@ describe("统一授权续期窗口", () => {
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="读取授权状态"]')?.click());
     await settle();
     expect(changes.at(-1)?.accounts[0].remote?.generation).toBe(3);
-    expect(document.body.textContent).toContain("显示上次读取的授权状态");
+    expect(document.body.textContent).toContain("已保存的连接配置会继续使用");
     expect(document.querySelector('.brokerAuthStatus-authorized')).not.toBeNull();
     expect([...document.querySelectorAll<HTMLButtonElement>('.brokerRow button')].every(button => button.disabled)).toBe(true);
   });

@@ -344,6 +344,17 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     const next = await call<BrokerOverview>("save_broker_connection", { endpoint, adminKey });
     if (mounted.current) { acceptOverview(next); setAdminKey(""); setEditing(false); setMessage("续期服务已连接"); }
   }
+  async function reconnect() {
+    setMessage("");
+    setError("");
+    try {
+      await read();
+      if (mounted.current && overviewRef.current?.connected) setMessage("续期服务已重新连接");
+    } catch {
+      // read() already records the bounded connection error and retains the
+      // last known authorization snapshot.
+    }
+  }
   async function browserLogin(row: BrokerRow) {
     if (browserBusy) throw new Error("浏览器正在启动或关闭，请稍后再授权");
     setLogin({ name: row.name, phase: "preparing", cancelling: false });
@@ -715,12 +726,30 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     </div>
     {workbench && (typeof workbenchHeader === "function" ? workbenchHeader(headerAuthorization) : workbenchHeader)}
     <div className={workbench ? "workbenchBody" : "brokerPanelBody"}>
-    {overview?.configured && !editing ? !workbench && <p className="inspectorHint">{overview.connected ? "续期服务已连接" : "续期服务暂不可用"} · {overview.endpoint} <button className="textButton" type="button" onClick={() => setEditing(true)} disabled={disabled}>更换连接</button></p> : <div className="brokerConnection">
+    {!overview ? null : overview.configured && !editing ? <div className={`brokerConnectionStatus ${overview.connected ? "connected" : "disconnected"}`} role="status" aria-live="polite">
+      <div className="brokerConnectionStatusCopy">
+        <span className="brokerConnectionStatusDot" aria-hidden="true" />
+        <div>
+          <strong>{overview.connected ? "续期服务已连接" : "续期服务暂不可用"}</strong>
+          <span>{overview.connected ? "授权、刷新和同步操作可用" : "正在自动重连；已保存的连接配置会继续使用"}</span>
+        </div>
+      </div>
+      <div className="brokerConnectionStatusActions">
+        {!overview.connected && <button className="textButton" type="button" disabled={disabled || readingConnection} onClick={() => void reconnect()}>{readingConnection ? <><Loader2 size={13} className="spin" />连接中…</> : "重新连接"}</button>}
+        <button className="textButton" type="button" onClick={() => setEditing(true)} disabled={disabled}>更换连接</button>
+      </div>
+    </div> : <div className="brokerConnection">
+      <div className="brokerConnectionIntro">
+        <strong>{overview.configured ? "更换续期服务" : "连接统一续期服务"}</strong>
+        <span>{overview.configured ? "已保存的管理密钥不会回显；如只需恢复连接，请取消编辑并点击“重新连接”。" : "首次连接后，地址和管理密钥会安全保存在本机。"}</span>
+      </div>
       <input aria-label="Broker 地址" placeholder="续期服务地址" value={endpoint} onChange={event => setEndpoint(event.target.value)} disabled={disabled} />
-      <input aria-label="Broker 管理密钥" type="password" autoComplete="off" placeholder="管理密钥" value={adminKey} onChange={event => setAdminKey(event.target.value)} disabled={disabled} />
-      <button className="primaryButton" type="button" disabled={!endpoint || !adminKey || disabled} onClick={() => void run("connect", connect)}>{busy === "connect" ? <Loader2 className="spin" size={14} /> : <Link2 size={14} />}连接</button>
+      <input aria-label="Broker 管理密钥" type="password" autoComplete="off" placeholder={overview.configured ? "输入新的管理密钥" : "管理密钥"} value={adminKey} onChange={event => setAdminKey(event.target.value)} disabled={disabled} />
+      <div className="brokerConnectionActions">
+        <button className="primaryButton" type="button" disabled={!endpoint || !adminKey || disabled} onClick={() => void run("connect", connect)}>{busy === "connect" ? <Loader2 className="spin" size={14} /> : <Link2 size={14} />}连接</button>
+        {overview.configured && <button className="secondaryButton" type="button" disabled={disabled} onClick={() => { setAdminKey(""); setEditing(false); }}>取消</button>}
+      </div>
     </div>}
-    {workbench && overview?.configured && !overview.connected && <div className="brokerJsonNotice warning brokerConnectionNotice" role="status"><span>正在自动重连续期服务，显示上次读取的授权状态。连接恢复后，授权、刷新和同步按钮会自动可用。</span><button className="textButton" type="button" disabled={disabled || readingConnection} onClick={() => void read().catch(() => {})}>{readingConnection ? <><Loader2 size={13} className="spin" />连接中…</> : "重新连接"}</button></div>}
     {connectionError && <p className="inspectorHint" role={overview ? "status" : "alert"}>{connectionError}</p>}
     {overview?.message && <p className="inspectorHint">{overview.message}</p>}
     {error && !importPreview && !visibleAccounts.some(row => row.profile_id === errorTarget) && <div className="brokerRowFeedback error" role="alert"><strong>{overview?.accounts.find(row => row.profile_id === errorTarget)?.name ?? "操作未完成"}</strong><p>{error}</p></div>}
