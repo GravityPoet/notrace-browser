@@ -43,6 +43,17 @@ describe("续期服务自动重连", () => {
     expect(document.querySelector('[aria-label="Broker 管理密钥"]')?.getAttribute("placeholder")).toBe("输入新的管理密钥");
   });
 
+  it("opens connection details from the service status without entering edit mode", async () => {
+    const connectedOverview: BrokerOverview = { ...data, connected: true, message: null };
+    const call: AuthCall = async <T,>(command: string): Promise<T> => command === "broker_overview" ? connectedOverview as T : null as T;
+    await render(call);
+    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "续期服务")?.click());
+    expect(document.body.textContent).toContain("连接地址");
+    expect(document.body.textContent).toContain("已安全保存 · 不回显");
+    expect(document.querySelector('[aria-label="Broker 地址"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Broker 管理密钥"]')).toBeNull();
+  });
+
   it("recovers every five seconds and reenables authorization without starting OAuth", async () => {
     vi.useFakeTimers();
     let connected = false;

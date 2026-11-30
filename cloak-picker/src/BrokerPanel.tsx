@@ -167,6 +167,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
   const [endpoint, setEndpoint] = useState("");
   const [adminKey, setAdminKey] = useState("");
   const [editing, setEditing] = useState(false);
+  const [connectionDetailsOpen, setConnectionDetailsOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const [cpaAction, setCpaAction] = useState<{ profileId: string; enabled: boolean; pending: boolean } | null>(null);
   const [identityResetTarget, setIdentityResetTarget] = useState<string | null>(null);
@@ -202,6 +203,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
   const inFlight = useRef(false);
   const overviewRef = useRef<BrokerOverview | null>(null);
   const pendingRead = useRef<Promise<void> | null>(null);
+  const endpointDirty = useRef(false);
   const overviewCallback = useRef(onOverviewChange);
   overviewCallback.current = onOverviewChange;
   const jsonDialogRef = useRef<HTMLDivElement | null>(null);
@@ -261,7 +263,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
         if (mounted.current) {
           acceptOverview(next);
           setConnectionError("");
-          if (next.endpoint) setEndpoint(next.endpoint);
+           if (next.endpoint && !endpointDirty.current) setEndpoint(next.endpoint);
         }
       } catch (caught) {
         if (mounted.current) {
@@ -342,7 +344,14 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
   }
   async function connect() {
     const next = await call<BrokerOverview>("save_broker_connection", { endpoint, adminKey });
-    if (mounted.current) { acceptOverview(next); setAdminKey(""); setEditing(false); setMessage("续期服务已连接"); }
+    if (mounted.current) { endpointDirty.current = false; acceptOverview(next); setAdminKey(""); setEditing(false); setMessage("续期服务已连接"); }
+  }
+  function openConnectionEditor() {
+    endpointDirty.current = false;
+    setEndpoint(overviewRef.current?.endpoint ?? endpoint);
+    setAdminKey("");
+    setEditing(true);
+    setConnectionDetailsOpen(false);
   }
   async function reconnect() {
     setMessage("");
@@ -721,7 +730,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
       <div className="brokerPanelHeaderActions">
         <button className="secondaryButton" type="button" disabled={disabled} onClick={event => { jsonTriggerRef.current = event.currentTarget; void run("import-json", importJson); }}><UploadCloud size={14} />{workbench ? "导入 JSON" : "导入/转换 JSON"}</button>
         <button className={workbench ? "iconButton" : "secondaryButton"} aria-label="读取授权状态" title="读取授权状态" type="button" disabled={disabled || readingConnection} onClick={() => void read().catch(() => {})}><RefreshCw size={14} />{!workbench && "读取状态"}</button>
-        {workbench && <button className={`brokerServiceButton ${brokerConnected ? "connected" : "disconnected"}`} type="button" aria-expanded={editing} disabled={disabled} onClick={() => setEditing(!editing)}><span className="brokerAuthDot" aria-hidden="true" />{!overview ? "连接中" : brokerConnected ? "续期服务" : overview.configured ? "正在重连" : "未配置续期服务"}</button>}
+        {workbench && <button className={`brokerServiceButton ${brokerConnected ? "connected" : "disconnected"}`} type="button" aria-expanded={connectionDetailsOpen || editing} disabled={disabled} onClick={() => setConnectionDetailsOpen(current => !current)}><span className="brokerAuthDot" aria-hidden="true" />{!overview ? "连接中" : brokerConnected ? "续期服务" : overview.configured ? "正在重连" : "未配置续期服务"}</button>}
       </div>
     </div>
     {workbench && (typeof workbenchHeader === "function" ? workbenchHeader(headerAuthorization) : workbenchHeader)}
@@ -736,19 +745,24 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
       </div>
       <div className="brokerConnectionStatusActions">
         {!overview.connected && <button className="textButton" type="button" disabled={disabled || readingConnection} onClick={() => void reconnect()}>{readingConnection ? <><Loader2 size={13} className="spin" />连接中…</> : "重新连接"}</button>}
-        <button className="textButton" type="button" onClick={() => setEditing(true)} disabled={disabled}>更换连接</button>
+        <button className="textButton" type="button" onClick={openConnectionEditor} disabled={disabled}>更换连接</button>
       </div>
     </div> : <div className="brokerConnection">
       <div className="brokerConnectionIntro">
         <strong>{overview.configured ? "更换续期服务" : "连接统一续期服务"}</strong>
         <span>{overview.configured ? "已保存的管理密钥不会回显；如只需恢复连接，请取消编辑并点击“重新连接”。" : "首次连接后，地址和管理密钥会安全保存在本机。"}</span>
       </div>
-      <input aria-label="Broker 地址" placeholder="续期服务地址" value={endpoint} onChange={event => setEndpoint(event.target.value)} disabled={disabled} />
+      <input aria-label="Broker 地址" placeholder="续期服务地址" value={endpoint} onChange={event => { endpointDirty.current = true; setEndpoint(event.target.value); }} disabled={disabled} />
       <input aria-label="Broker 管理密钥" type="password" autoComplete="off" placeholder={overview.configured ? "输入新的管理密钥" : "管理密钥"} value={adminKey} onChange={event => setAdminKey(event.target.value)} disabled={disabled} />
       <div className="brokerConnectionActions">
         <button className="primaryButton" type="button" disabled={!endpoint || !adminKey || disabled} onClick={() => void run("connect", connect)}>{busy === "connect" ? <Loader2 className="spin" size={14} /> : <Link2 size={14} />}连接</button>
-        {overview.configured && <button className="secondaryButton" type="button" disabled={disabled} onClick={() => { setAdminKey(""); setEditing(false); }}>取消</button>}
+        {overview.configured && <button className="secondaryButton" type="button" disabled={disabled} onClick={() => { endpointDirty.current = false; setEndpoint(overviewRef.current?.endpoint ?? endpoint); setAdminKey(""); setEditing(false); }}>取消</button>}
       </div>
+    </div>}
+    {connectionDetailsOpen && !editing && overview && <div className="brokerConnectionDetails" role="status">
+      <span><small>连接地址</small><strong>{overview.endpoint ?? "未配置"}</strong></span>
+      <span><small>管理密钥</small><strong>已安全保存 · 不回显</strong></span>
+      <button className="textButton" type="button" disabled={disabled} onClick={openConnectionEditor}>更换连接</button>
     </div>}
     {connectionError && <p className="inspectorHint" role={overview ? "status" : "alert"}>{connectionError}</p>}
     {overview?.message && <p className="inspectorHint">{overview.message}</p>}
