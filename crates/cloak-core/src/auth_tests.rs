@@ -403,6 +403,59 @@ fn cancellation_keeps_existing_auth_and_cleans_pending_login() {
     assert_eq!(old, fs::read(f.home.join("auth.json")).unwrap());
     assert!(!f.home.join(".pending-login").exists());
 }
+
+#[test]
+fn stale_pending_login_is_cleared_before_new_authorization_starts() {
+    let f = Fixture::new();
+    let stale = f.home.join(".pending-login");
+    let nested = stale.join(".tmp/plugins-clone-fixture/plugins/demo");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("README.md"), "fixture plugin copy").unwrap();
+
+    let pending = prepare_pending(&f.home, ".pending-login", None).unwrap();
+
+    assert_eq!(pending, stale);
+    assert!(pending.is_dir());
+    assert!(!pending.join(".tmp").exists());
+}
+
+#[test]
+fn stale_pending_login_can_be_quarantined_without_overwriting_auth_home() {
+    let f = Fixture::new();
+    let pending = f.home.join(".pending-login");
+    let nested = pending.join(".tmp/plugins-clone-fixture/plugins/demo");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("README.md"), "fixture plugin copy").unwrap();
+
+    quarantine_pending(&f.home, &pending, ".pending-login").unwrap();
+
+    assert!(!pending.exists());
+    assert!(!f.home.join("auth.json").exists());
+    let recovery = f
+        .config
+        .account_base
+        .parent()
+        .unwrap()
+        .join(".notrace-oauth/.recovery");
+    let quarantined = fs::read_dir(recovery)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| {
+                    value.starts_with(&format!(
+                        "{}-pending-",
+                        f.home.file_name().unwrap().to_string_lossy()
+                    ))
+                })
+        })
+        .unwrap();
+    assert!(quarantined
+        .join(".tmp/plugins-clone-fixture/plugins/demo/README.md")
+        .exists());
+}
 #[test]
 fn rename_preserves_binding_and_missing_names_are_rejected() {
     let f = Fixture::new();

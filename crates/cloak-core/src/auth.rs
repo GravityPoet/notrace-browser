@@ -701,7 +701,7 @@ fn prepare_pending(home: &Path, kind: &str, previous: Option<&Credentials>) -> R
     let pending = home.join(kind);
     reject_symlink(&pending)?;
     if pending.exists() {
-        return Err(Failure::Recovery.into());
+        cleanup_pending(&pending)?;
     }
     fs::create_dir(&pending)?;
     crate::secure_dir(&pending)?;
@@ -711,7 +711,73 @@ fn prepare_pending(home: &Path, kind: &str, previous: Option<&Credentials>) -> R
     Ok(pending)
 }
 fn cleanup_pending(path: &Path) -> Result<()> {
-    fs::remove_dir_all(path).map_err(Into::into)
+    if !path.exists() {
+        return Ok(());
+    }
+    let mut last_error = None;
+    for attempt in 0..10 {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if is_directory_not_empty(&error) => {
+                last_error = Some(error);
+                if attempt < 9 {
+                    std::thread::sleep(Duration::from_millis(100));
+                } else {
+                    break;
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if let (Some(home), Some(kind)) = (path.parent(), path.file_name().and_then(|v| v.to_str())) {
+        return quarantine_pending(home, path, kind).map_err(|quarantine_error| {
+            CloakError::Auth(format!(
+                "授权临时目录清理失败：{}；恢复隔离也失败：{quarantine_error}",
+                last_error
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "未知错误".to_string())
+            ))
+        });
+    }
+    Err(last_error
+        .unwrap_or_else(|| std::io::Error::other("pending authorization cleanup failed"))
+        .into())
+}
+
+fn is_directory_not_empty(error: &std::io::Error) -> bool {
+    // macOS ENOTEMPTY is 66; Linux uses 39. The pending directory can still
+    // receive Codex runtime files for a short period after OAuth completes.
+    matches!(error.raw_os_error(), Some(66) | Some(39))
+}
+
+fn quarantine_pending(home: &Path, pending: &Path, kind: &str) -> Result<()> {
+    if !pending.exists() {
+        return Ok(());
+    }
+    let root = home
+        .parent()
+        .ok_or_else(|| CloakError::Auth("授权目录层级无效".into()))?;
+    let recovery = root.join(".recovery");
+    reject_symlink(&recovery)?;
+    fs::create_dir_all(&recovery)?;
+    crate::secure_dir(&recovery)?;
+    let profile_id = home
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| CloakError::Auth("授权目录名称无效".into()))?;
+    let mut destination = recovery.join(format!("{profile_id}-pending-{kind}-{}", now()));
+    let mut suffix = 0u32;
+    while destination.exists() {
+        suffix = suffix.saturating_add(1);
+        destination = recovery.join(format!("{profile_id}-pending-{kind}-{}-{suffix}", now()));
+    }
+    fs::rename(pending, &destination)?;
+    crate::secure_dir_recursive(&destination)?;
+    crate::sync_directory(&recovery)?;
+    crate::sync_directory(root)?;
+    Ok(())
 }
 
 /// Read the complete local grant for a one-time, authenticated Broker import.
