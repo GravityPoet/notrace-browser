@@ -1574,6 +1574,8 @@ summary:focus-visible {
 .workbenchAccountActions { display: flex; align-items: center; flex-wrap: wrap; flex: 0 0 auto; max-width: 100%; gap: 8px; margin-top: 8px; margin-left: auto; }
 .workbenchPrimaryActions { display: flex; align-items: center; gap: 8px; }
 .workbenchAccountActions .workbenchPrimaryActions > button { min-height: 36px; min-width: 88px; padding-inline: 14px; white-space: nowrap; font-size: 13px; }
+.workbenchAccountActions .workbenchPrimaryActions > .authorizationMenuWrap { display: inline-flex; align-items: stretch; }
+.workbenchAccountActions .workbenchPrimaryActions > .authorizationMenuWrap .authorizationMenuTrigger { min-height: 36px; }
 .workbenchAccountActions > button { white-space: nowrap; }
 .workbenchAccountHeader .launchButton { flex: 0 0 auto; white-space: nowrap; }
 .workbenchAccountContext { margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
@@ -2455,6 +2457,26 @@ button:disabled {
   width: 160px;
   transform: none;
 }
+
+.authorizationMenuWrap { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+.authorizationMenuTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-height: 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+.authorizationMenuTrigger:hover:not(:disabled),
+.authorizationMenuTrigger[aria-expanded="true"] { border-color: var(--accent-ring); background: var(--accent-soft); color: var(--accent); }
+.authorizationMenuTrigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.authorizationMenuTrigger:disabled { cursor: default; opacity: 0.48; }
+.authorizationMenu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 176px; transform: none; }
 
 .accountContextMenu {
   width: 184px;

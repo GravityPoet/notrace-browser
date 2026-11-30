@@ -266,7 +266,7 @@ describe("统一授权续期窗口", () => {
     expect(row.querySelectorAll(".brokerAuthorizationReason")).toHaveLength(1);
     expect(row.querySelector('.brokerRowFeedback[role="alert"]')).toBeNull();
     expect(row.querySelector('[role="progressbar"]')).toBeNull();
-    expect([...row.querySelectorAll("button")].map(button => button.textContent)).toEqual(["重新授权", "切换授权账号", "导出 JSON"]);
+    expect([...row.querySelectorAll("button")].map(button => button.textContent)).toEqual(["重新授权", "", "导出 JSON"]);
     expect(calls.filter(command => command === "broker_quota_snapshot")).toHaveLength(1);
     expect(calls).not.toContain("login_account_auth");
     expect(calls).not.toContain("broker_set_cpa");
@@ -333,8 +333,10 @@ describe("统一授权续期窗口", () => {
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
     await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1" })));
     await settle();
-    expect([...document.querySelectorAll("button")].some(button => button.textContent?.trim() === "切换授权账号")).toBe(true);
+    expect([...document.querySelectorAll("button")].some(button => button.textContent?.trim() === "切换授权账号")).toBe(false);
     expect(calls).not.toContain("broker_reset_identity");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="更多授权操作"]')?.click());
+    expect(document.body.textContent).toContain("切换授权账号");
     await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "切换授权账号")?.click());
     expect(document.body.textContent).toContain("当前授权：demo@example.com");
     expect(document.body.textContent).toContain("确认清理并重新授权");
@@ -359,6 +361,7 @@ describe("统一授权续期窗口", () => {
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
     await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1" })));
     await settle();
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="更多授权操作"]')?.click());
     await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "切换授权账号")?.click());
     expect(document.body.textContent).toContain("保留浏览器环境、账号名称、代理和备注");
     await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "确认清理并重新授权")?.click());
@@ -383,6 +386,7 @@ describe("统一授权续期窗口", () => {
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
     await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1" })));
     await settle();
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="更多授权操作"]')?.click());
     await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "切换授权账号")?.click());
     await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "确认清理并重新授权")?.click());
     await settle();

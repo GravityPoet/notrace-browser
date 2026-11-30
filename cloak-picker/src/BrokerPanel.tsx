@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDownUp, CalendarDays, Clock3, Download, FileJson, Hourglass, KeyRound, Link2, Loader2, RefreshCw, RotateCcw, Search, UploadCloud, X } from "lucide-react";
+import { ArrowDownUp, CalendarDays, ChevronDown, Clock3, Download, FileJson, Hourglass, KeyRound, Link2, Loader2, RefreshCw, RotateCcw, Search, UploadCloud, X } from "lucide-react";
 import { authProgressLabels, type ActiveAuth, type AuthCall, type AuthLoginPhase, type AuthStatus } from "./AuthPanel";
 
 export type BrokerMetadata = {
@@ -170,6 +170,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
   const [busy, setBusy] = useState("");
   const [cpaAction, setCpaAction] = useState<{ profileId: string; enabled: boolean; pending: boolean } | null>(null);
   const [identityResetTarget, setIdentityResetTarget] = useState<string | null>(null);
+  const [authorizationMenuTarget, setAuthorizationMenuTarget] = useState<string | null>(null);
   const [cockpitProfile, setCockpitProfile] = useState<string | null>(null);
   const [cockpitDeliveries, setCockpitDeliveries] = useState<Record<string, { endpoint: string | null; generation: number }>>({});
   const [quotaByProfile, setQuotaByProfile] = useState<Record<string, CodexQuotaSnapshot>>({});
@@ -301,6 +302,22 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     setAccountFilter("all");
   }, [focusedAccount]);
   useEffect(() => { setResetConfirmTarget(null); }, [selectedProfileId, overview?.endpoint]);
+  useEffect(() => {
+    if (!authorizationMenuTarget) return;
+    const close = () => setAuthorizationMenuTarget(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      }
+    };
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("click", close);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [authorizationMenuTarget]);
   const readActiveAuth = useCallback(async () => {
     try {
       const next = await call<ActiveAuth | null>("active_account_auth", {});
@@ -630,30 +647,48 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     const canSwitchAuthorization = identityMismatch || hasCurrentAuthorization;
     const currentAuthorizationEmail = row.remote?.email ?? row.local.email;
     const switchDisabled = disabled || browserBusy || (Boolean(row.remote) && !brokerConnected);
-    const switchAuthorization = canSwitchAuthorization ? <button
-      className={compact ? "authorizationButton authorizationButton-secondary" : "secondaryButton"}
-      type="button"
-      disabled={switchDisabled}
-      title={switchDisabled && Boolean(row.remote) && !brokerConnected ? "续期服务暂不可用，连接恢复后才能切换 Broker 授权" : currentAuthorizationEmail ? `当前授权为 ${currentAuthorizationEmail}，切换到另一个 OAuth 账号` : "清理当前授权绑定并选择另一个 OAuth 账号"}
-      onClick={() => setIdentityResetTarget(row.profile_id)}
-    >
-      <KeyRound size={compact ? 16 : 14} />切换授权账号
-    </button> : null;
+    const rowBusy = busy === row.profile_id;
     if (compact && pending) return <button className="authorizationButton authorizationButton-secondary" type="button" disabled={pending.cancelling || pending.phase === "handoff" || authorizationCommitInFlight} onClick={() => void cancelAuthorization(row.name)}>
       {pending.cancelling || pending.phase === "handoff" || authorizationCommitInFlight ? <Loader2 size={16} className="spin" /> : <X size={16} />}{pending.phase === "handoff" ? "保存授权中…" : pending.phase === "confirming" ? "确认凭证中…" : pending.phase === "saving_credentials" ? "保存凭证中…" : pending.cancelling ? "取消中…" : "取消授权"}
-    </button>;
-    if (identityMismatch) return switchAuthorization ?? <button className={compact ? "authorizationButton" : "primaryButton"}
-      type="button" disabled={disabled || browserBusy}
-      title="当前授权身份与新选择的账号不一致，先清理旧授权再重新连接"
-      onClick={() => setIdentityResetTarget(row.profile_id)}>
-      <KeyRound size={compact ? 16 : 14} />切换授权账号
     </button>;
     const authorization = <button className={compact ? `authorizationButton${row.remote && !historical ? " authorizationButton-secondary" : ""}` : workbench && (!row.remote || historical) ? "primaryButton" : "secondaryButton"}
       type="button" disabled={disabled || !brokerConnected || browserBusy}
       title={!brokerConnected ? "请先连接续期服务" : browserBusy ? "浏览器操作完成后可授权" : reconnect ? `重新授权 ${row.name}` : `为 ${row.name} 授权并启用自动续期`}
       onClick={() => void run(row.profile_id, () => reconnect ? reauthorize(row) : manage(row))}>
-      <KeyRound size={compact ? 16 : 14} />{compact ? label : fullLabel}
+      {rowBusy ? <Loader2 className="spin" size={compact ? 16 : 14} /> : <KeyRound size={compact ? 16 : 14} />}{rowBusy ? "授权处理中…" : compact ? label : fullLabel}
     </button>;
+    const switchAuthorization = canSwitchAuthorization ? <span className="authorizationMenuWrap" onClick={event => event.stopPropagation()}>
+      <button
+        className="authorizationMenuTrigger"
+        type="button"
+        aria-label="更多授权操作"
+        aria-haspopup="menu"
+        aria-expanded={authorizationMenuTarget === row.profile_id}
+        aria-controls={`authorization-menu-${row.profile_id}`}
+        disabled={switchDisabled}
+        title={switchDisabled && Boolean(row.remote) && !brokerConnected ? "续期服务暂不可用，连接恢复后才能切换 Broker 授权" : "更多授权操作"}
+        onClick={() => setAuthorizationMenuTarget(current => current === row.profile_id ? null : row.profile_id)}
+      >
+        <ChevronDown size={compact ? 15 : 14} aria-hidden="true" />
+      </button>
+      {authorizationMenuTarget === row.profile_id && <div id={`authorization-menu-${row.profile_id}`} className="contextMenu authorizationMenu" role="menu" aria-label="更多授权操作" onClick={event => event.stopPropagation()}>
+        <div className="contextMenuTitle">低频操作</div>
+        <button
+          className="contextMenuItem"
+          type="button"
+          role="menuitem"
+          disabled={switchDisabled}
+          title={currentAuthorizationEmail ? `当前授权为 ${currentAuthorizationEmail}` : "清理当前授权绑定并选择另一个 OAuth 账号"}
+          onClick={() => {
+            setAuthorizationMenuTarget(null);
+            setIdentityResetTarget(row.profile_id);
+          }}
+        >
+          <KeyRound size={14} />
+          <span className="contextMenuItemLabel">切换授权账号</span>
+        </button>
+      </div>}
+    </span> : null;
     return <>{authorization}{switchAuthorization}</>;
   }
   const headerAuthorization = headerRow ? authorizationAction(headerRow, true) : selectedAccount ? <button className="authorizationButton" type="button" disabled title="正在读取当前账号授权状态"><KeyRound size={16} />授权</button> : null;
@@ -765,11 +800,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
             {cpaButtonLabel && <button className={workbench && !historicalAuthorization && !cpaSynced ? "primaryButton" : "secondaryButton"} type="button" disabled={disabled || !brokerConnected || (historicalAuthorization && !remote.cpa_enabled)} onClick={() => void run(row.profile_id, () => updateCpa(row, historicalAuthorization ? false : !cpaSynced))}>{cpaButtonLabel}</button>}
             {!historicalAuthorization && <button className={workbench ? "primaryButton" : "secondaryButton"} type="button" disabled={disabled || !brokerConnected} title="仅导入当前 access token / id token；Cockpit 导入后自动读取一次额度，不刷新 Broker 授权、不发送 refresh_token" onClick={() => void run(row.profile_id, () => importCockpitAccess(row))}>{cockpitProfile === row.profile_id && <Loader2 className="spin" size={14} />}{cockpitProfile === row.profile_id ? "导入中…" : "导入 Cockpit"}</button>}
             <button className="secondaryButton" type="button" disabled={disabled || !brokerConnected} onClick={event => { jsonTriggerRef.current = event.currentTarget; setPreserveRefreshToken(true); setImportPreview(null); setExportRow(row); setJsonFormat("auth_json"); }}><Download size={14} />导出 JSON</button>
-          </> : !headerOwnsAuthorization && <>
-            {identityMismatch
-              ? <button className="primaryButton" type="button" disabled={disabled || browserBusy} onClick={() => setIdentityResetTarget(row.profile_id)}><KeyRound size={14} />切换授权账号</button>
-              : <button className={workbench ? "primaryButton" : "secondaryButton"} type="button" disabled={disabled || !brokerConnected || browserBusy} onClick={() => void run(row.profile_id, () => externalGrant ? reauthorize(row) : manage(row))}>{rowBusy ? <Loader2 className="spin" size={14} /> : needsLogin || needsReauthLocal || externalGrant ? <KeyRound size={14} /> : <UploadCloud size={14} />}{rowBusy ? "授权处理中…" : needsLogin ? "授权并纳管" : needsReauthLocal || externalGrant ? "重新授权并纳管" : "交给 Broker"}</button>}
-          </>}</div>
+          </> : !headerOwnsAuthorization && authorizationAction(row)}</div>
         </div>
         {identityResetTarget === row.profile_id && <div className="brokerQuotaResetConfirm" role="group" aria-label="确认切换授权账号">
           <p>当前授权：{remote?.email ?? row.local.email ?? "身份待确认"}。将保留浏览器环境、账号名称、代理和备注，清理当前本机/Broker 授权绑定，并把旧凭据放入受保护恢复区。CPA 的 access-only 文件也会归档，随后打开授权页面选择新的 OAuth 账号。如果该账号浏览器正在运行，请先关闭窗口再确认。</p>
