@@ -744,8 +744,8 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
         </div>
       </div>
       <div className="brokerConnectionStatusActions">
-        {!overview.connected && <button className="textButton" type="button" disabled={disabled || readingConnection} onClick={() => void reconnect()}>{readingConnection ? <><Loader2 size={13} className="spin" />连接中…</> : "重新连接"}</button>}
-        <button className="textButton" type="button" onClick={openConnectionEditor} disabled={disabled}>更换连接</button>
+        {!overview.connected && <button className="textButton brokerConnectionRetry" type="button" disabled={disabled || readingConnection} onClick={() => void reconnect()}>{readingConnection ? <><Loader2 size={13} className="spin" />连接中…</> : "重新连接"}</button>}
+        <button className="textButton brokerConnectionChange" type="button" onClick={openConnectionEditor} disabled={disabled}>更换连接</button>
       </div>
     </div> : <div className="brokerConnection">
       <div className="brokerConnectionIntro">
@@ -762,7 +762,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     {connectionDetailsOpen && !editing && overview && <div className="brokerConnectionDetails" role="status">
       <span><small>连接地址</small><strong>{overview.endpoint ?? "未配置"}</strong></span>
       <span><small>管理密钥</small><strong>已安全保存 · 不回显</strong></span>
-      <button className="textButton" type="button" disabled={disabled} onClick={openConnectionEditor}>更换连接</button>
+      <button className="textButton brokerConnectionChange" type="button" disabled={disabled} onClick={openConnectionEditor}>更换连接</button>
     </div>}
     {connectionError && <p className="inspectorHint" role={overview ? "status" : "alert"}>{connectionError}</p>}
     {overview?.message && <p className="inspectorHint">{overview.message}</p>}
