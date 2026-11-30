@@ -15,7 +15,7 @@ version = "0.1.2"
 [workspace.dependencies]
 anyhow = "1.0"
 aes-gcm = { version = "0.11", features = ["zeroize"] }
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4.5", features = ["derive"] }
 dirs = "5.0"
 fs4 = "1.1"
