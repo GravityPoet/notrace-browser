@@ -36,4 +36,4 @@ url = "2.5"
 walkdir = "2.5"
 webpki-roots = "1.0"
 zeroize = "1.8"
-zip = { version = "2.4", default-features = false, features = ["deflate"] }
+zip = { version = "9.4", default-features = false, features = ["deflate"] }
