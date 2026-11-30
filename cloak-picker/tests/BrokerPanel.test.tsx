@@ -266,7 +266,7 @@ describe("统一授权续期窗口", () => {
     expect(row.querySelectorAll(".brokerAuthorizationReason")).toHaveLength(1);
     expect(row.querySelector('.brokerRowFeedback[role="alert"]')).toBeNull();
     expect(row.querySelector('[role="progressbar"]')).toBeNull();
-    expect([...row.querySelectorAll("button")].map(button => button.textContent)).toEqual(["重新授权", "导出 JSON"]);
+    expect([...row.querySelectorAll("button")].map(button => button.textContent)).toEqual(["重新授权", "切换授权账号", "导出 JSON"]);
     expect(calls.filter(command => command === "broker_quota_snapshot")).toHaveLength(1);
     expect(calls).not.toContain("login_account_auth");
     expect(calls).not.toContain("broker_set_cpa");
@@ -324,6 +324,20 @@ describe("统一授权续期窗口", () => {
     await settle();
     expect(calls).toContain("login_account_auth");
     expect(calls).toContain("broker_push_account");
+  });
+
+  it("shows account switching before an OAuth mismatch is reported", async () => {
+    const remote: BrokerMetadata = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 3, refresh_count: 0, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: false, cpa_synced_generation: null, cpa_sync_error: null, cockpit_synced_generation: null };
+    const calls: string[] = [];
+    const call: AuthCall = async function call<T>(command: string): Promise<T> { calls.push(command); return overview(remote) as T; };
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1" })));
+    await settle();
+    expect([...document.querySelectorAll("button")].some(button => button.textContent?.trim() === "切换授权账号")).toBe(true);
+    expect(calls).not.toContain("broker_reset_identity");
+    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "切换授权账号")?.click());
+    expect(document.body.textContent).toContain("当前授权：demo@example.com");
+    expect(document.body.textContent).toContain("确认清理并重新授权");
   });
 
   it("offers a guarded identity reset when OAuth identity no longer matches", async () => {

@@ -264,8 +264,10 @@ explicit retry instead of showing a pause button solely because the switch
 is enabled. An idempotent retry of the same handoff preserves its current
 settings, and normal OAuth renewals preserve the enabled sync policy.
 
-When a local environment must move to a different OAuth identity, Picker's
-**切换授权账号** action calls `POST /v1/admin/accounts/<key>/reset`. The Broker
+When a local environment must move to a different OAuth identity, Picker always
+offers the **切换授权账号** action for an already-authorized environment; it does
+not require a failed OAuth attempt to reveal the action. The action calls
+`POST /v1/admin/accounts/<key>/reset`. The Broker
 archives the encrypted grant and matching access-only CPA projections under
 private recovery directories, then the desktop moves its local grant and
 policy into its protected recovery directory. The browser profile, immutable
@@ -273,6 +275,11 @@ profile ID, proxy, notes and display name remain available for the new login.
 The reset refuses a matching CPA file that still contains a `refresh_token`,
 because that file belongs to an external refresh authority and requires an
 explicit operator migration.
+
+OAuth identity comparison uses the provider `account_id` as the primary stable
+identity and falls back to email only when one side does not provide an account
+ID. This allows a provider-side email change without forcing an identity reset;
+a different account ID still requires the explicit switch confirmation.
 
 ### CPA file ACL compatibility
 

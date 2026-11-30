@@ -142,6 +142,9 @@ function QuotaWindowCard({ window }: { window: CodexQuotaWindow }) {
 function repeatsAuthorizationState(message: string) {
   return /reauth_required|recovery_required|授权已失效|授权链待确认|授权链状态不确定|上次刷新结果不确定/.test(message);
 }
+function isIdentityMismatchMessage(message: string | null | undefined) {
+  return /账号.*不匹配|账号身份不匹配|其他授权账号|切换授权账号/.test(message ?? "");
+}
 export function authorizationState(row: BrokerRow): BrokerAuthorizationState {
   if (row.remote) {
     return row.remote.error === "reauth_required" || row.remote.error === "recovery_required"
@@ -331,18 +334,32 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     if (mounted.current) setLogin({ name: row.name, phase: "handoff", cancelling: false });
   }
   async function manage(row: BrokerRow) {
-    if (row.local.state === "missing" || row.local.state === "reauth_required") await browserLogin(row);
-    await call("broker_push_account", { name: row.name });
-    await read();
-    if (mounted.current) setMessage("授权已交给 Broker；本机已停止刷新这条授权链");
+    try {
+      if (row.local.state === "missing" || row.local.state === "reauth_required") await browserLogin(row);
+      await call("broker_push_account", { name: row.name });
+      await read();
+      if (mounted.current) setMessage("授权已交给 Broker；本机已停止刷新这条授权链");
+    } catch (caught) {
+      if (isIdentityMismatchMessage(String(caught)) && mounted.current) setIdentityResetTarget(row.profile_id);
+      throw caught;
+    }
   }
   async function reauthorize(row: BrokerRow) {
-    await browserLogin(row);
-    await call("broker_push_account", { name: row.name });
-    await read();
-    if (mounted.current) {
-      setCpaAction(current => current?.profileId === row.profile_id ? null : current);
-      setMessage("重新授权成功，新凭据已保存；请点击“同步到 CPA”更新凭据");
+    try {
+      await browserLogin(row);
+      await call("broker_push_account", { name: row.name });
+      await read();
+      if (mounted.current) {
+        setCpaAction(current => current?.profileId === row.profile_id ? null : current);
+        setMessage("重新授权成功，新凭据已保存；请点击“同步到 CPA”更新凭据");
+      }
+    } catch (caught) {
+      // A normal reauthorization may discover that the OAuth page used a
+      // different account. Keep the old grant intact and immediately expose
+      // the explicit switch confirmation instead of making the user hunt for
+      // the action after the error has been dismissed.
+      if (isIdentityMismatchMessage(String(caught)) && mounted.current) setIdentityResetTarget(row.profile_id);
+      throw caught;
     }
   }
   async function resetIdentityAndReauthorize(row: BrokerRow) {
@@ -605,25 +622,39 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     const historical = authorizationState(row) === "reauth_required";
     const external = !["no_trace", "broker"].includes(row.local.authority) && row.local.state !== "missing";
     const reconnect = Boolean(row.remote || historical || external);
-    const identityMismatch = /账号.*不匹配|账号身份不匹配|其他授权账号|切换授权账号/.test(row.local.message ?? "")
-      || (errorTarget === row.profile_id && /账号.*不匹配|账号身份不匹配|其他授权账号|切换授权账号/.test(error));
+    const identityMismatch = isIdentityMismatchMessage(row.local.message)
+      || (errorTarget === row.profile_id && isIdentityMismatchMessage(error));
     const label = reconnect ? "重新授权" : row.local.state === "missing" ? "授权" : "纳管授权";
     const fullLabel = row.remote ? "重新授权" : historical || external ? "重新授权并纳管" : row.local.state === "missing" ? "授权并纳管" : "交给 Broker";
+    const hasCurrentAuthorization = Boolean(row.remote || (row.local.email && row.local.state !== "missing"));
+    const canSwitchAuthorization = identityMismatch || hasCurrentAuthorization;
+    const currentAuthorizationEmail = row.remote?.email ?? row.local.email;
+    const switchDisabled = disabled || browserBusy || (Boolean(row.remote) && !brokerConnected);
+    const switchAuthorization = canSwitchAuthorization ? <button
+      className={compact ? "authorizationButton authorizationButton-secondary" : "secondaryButton"}
+      type="button"
+      disabled={switchDisabled}
+      title={switchDisabled && Boolean(row.remote) && !brokerConnected ? "续期服务暂不可用，连接恢复后才能切换 Broker 授权" : currentAuthorizationEmail ? `当前授权为 ${currentAuthorizationEmail}，切换到另一个 OAuth 账号` : "清理当前授权绑定并选择另一个 OAuth 账号"}
+      onClick={() => setIdentityResetTarget(row.profile_id)}
+    >
+      <KeyRound size={compact ? 16 : 14} />切换授权账号
+    </button> : null;
     if (compact && pending) return <button className="authorizationButton authorizationButton-secondary" type="button" disabled={pending.cancelling || pending.phase === "handoff" || authorizationCommitInFlight} onClick={() => void cancelAuthorization(row.name)}>
       {pending.cancelling || pending.phase === "handoff" || authorizationCommitInFlight ? <Loader2 size={16} className="spin" /> : <X size={16} />}{pending.phase === "handoff" ? "保存授权中…" : pending.phase === "confirming" ? "确认凭证中…" : pending.phase === "saving_credentials" ? "保存凭证中…" : pending.cancelling ? "取消中…" : "取消授权"}
     </button>;
-    if (identityMismatch) return <button className={compact ? "authorizationButton" : "primaryButton"}
+    if (identityMismatch) return switchAuthorization ?? <button className={compact ? "authorizationButton" : "primaryButton"}
       type="button" disabled={disabled || browserBusy}
       title="当前授权身份与新选择的账号不一致，先清理旧授权再重新连接"
       onClick={() => setIdentityResetTarget(row.profile_id)}>
       <KeyRound size={compact ? 16 : 14} />切换授权账号
     </button>;
-    return <button className={compact ? `authorizationButton${row.remote && !historical ? " authorizationButton-secondary" : ""}` : workbench && (!row.remote || historical) ? "primaryButton" : "secondaryButton"}
+    const authorization = <button className={compact ? `authorizationButton${row.remote && !historical ? " authorizationButton-secondary" : ""}` : workbench && (!row.remote || historical) ? "primaryButton" : "secondaryButton"}
       type="button" disabled={disabled || !brokerConnected || browserBusy}
       title={!brokerConnected ? "请先连接续期服务" : browserBusy ? "浏览器操作完成后可授权" : reconnect ? `重新授权 ${row.name}` : `为 ${row.name} 授权并启用自动续期`}
       onClick={() => void run(row.profile_id, () => reconnect ? reauthorize(row) : manage(row))}>
       <KeyRound size={compact ? 16 : 14} />{compact ? label : fullLabel}
     </button>;
+    return <>{authorization}{switchAuthorization}</>;
   }
   const headerAuthorization = headerRow ? authorizationAction(headerRow, true) : selectedAccount ? <button className="authorizationButton" type="button" disabled title="正在读取当前账号授权状态"><KeyRound size={16} />授权</button> : null;
   const importAccount = importPreview?.accounts[importAccountIndex];
@@ -692,8 +723,8 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
         && (!remote.subscription_active_until || remote.subscription_active_until === row.local.subscription_active_until));
       const nextBilling = nextBillingReference(remote?.subscription_active_until ?? (localCycleMatches ? row.local.subscription_active_until : null));
       const rowBusy = busy === row.profile_id;
-      const identityMismatch = /账号.*不匹配|账号身份不匹配|其他授权账号|切换授权账号/.test(row.local.message ?? "")
-        || (errorTarget === row.profile_id && /账号.*不匹配|账号身份不匹配|其他授权账号|切换授权账号/.test(error));
+      const identityMismatch = isIdentityMismatchMessage(row.local.message)
+        || (errorTarget === row.profile_id && isIdentityMismatchMessage(error));
       const cachedQuota = quotaByProfile[row.profile_id];
       const quota = remote && cachedQuota?.generation === remote.generation
         && cachedQuota.account_id === remote.account_id && !historicalAuthorization ? cachedQuota : undefined;
@@ -741,7 +772,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
           </>}</div>
         </div>
         {identityResetTarget === row.profile_id && <div className="brokerQuotaResetConfirm" role="group" aria-label="确认切换授权账号">
-          <p>将保留浏览器环境、账号名称、代理和备注，清理当前本机/Broker 授权绑定，并把旧凭据放入受保护恢复区。CPA 的 access-only 文件也会归档，随后打开授权页面选择新的 OAuth 账号。如果该账号浏览器正在运行，请先关闭窗口再确认。</p>
+          <p>当前授权：{remote?.email ?? row.local.email ?? "身份待确认"}。将保留浏览器环境、账号名称、代理和备注，清理当前本机/Broker 授权绑定，并把旧凭据放入受保护恢复区。CPA 的 access-only 文件也会归档，随后打开授权页面选择新的 OAuth 账号。如果该账号浏览器正在运行，请先关闭窗口再确认。</p>
           <button type="button" className="secondaryButton" disabled={disabled} onClick={() => setIdentityResetTarget(null)}>取消</button>
           <button type="button" className="primaryButton" disabled={disabled || browserBusy || (!brokerConnected && Boolean(row.remote))} onClick={() => void run(row.profile_id, () => resetIdentityAndReauthorize(row))}>{busy === row.profile_id ? <Loader2 className="spin" size={14} /> : <KeyRound size={14} />}{busy === row.profile_id ? "正在切换…" : "确认清理并重新授权"}</button>
         </div>}

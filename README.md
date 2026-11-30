@@ -125,13 +125,16 @@ cloak auth refresh-all                  # due-window checks; no unconditional ro
 
 The local environment name and the OAuth identity are separate. Renaming an
 environment such as “雨欣” changes its display name while preserving its
-immutable profile binding and current grant. To move that environment to a
-different email or ChatGPT account, use **切换授权账号** after the identity
-mismatch appears. The confirmed flow archives the local and Broker grants plus
+immutable profile binding and current grant. An authorized environment always
+shows **切换授权账号**, so the user does not need to trigger a failed OAuth
+attempt first. The confirmed flow archives the local and Broker grants plus
 access-only CPA projections, keeps the browser profile, proxy, notes and local
-name, then opens a fresh OAuth login. CPA files that still contain a
-`refresh_token` belong to an external refresh authority and are left in place
-for explicit handling.
+name, then opens a fresh OAuth login. If normal reauthorization discovers a
+different OAuth account, Picker guides the user into the same explicit switch
+confirmation instead of silently replacing the old grant. CPA files that still
+contain a `refresh_token` belong to an external refresh authority and are left
+in place for explicit handling. An email change with the same provider
+`account_id` is treated as the same authorization identity.
 
 After installing Picker, `packaging/install-auth-refresh.sh` installs a macOS LaunchAgent that runs the bundled `cloak` at login and every 24 hours. It performs a real refresh only for due NoTrace-owned grants; `packaging/uninstall-auth-refresh.sh` removes the job. NoTrace does not edit Cockpit's SQLite, Keychain, or sidecar credentials, and does not claim that CPA/Cockpit imported a refreshed token without a verified handoff.
 

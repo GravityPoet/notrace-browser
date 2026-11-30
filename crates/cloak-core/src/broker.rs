@@ -1646,7 +1646,10 @@ fn timestamp_seconds(value: &Value) -> Option<u64> {
 }
 
 fn identity_matches(a: &Grant, b: &Grant) -> BrokerResult<()> {
-    if !a.email.eq_ignore_ascii_case(&b.email) || a.account_id != b.account_id {
+    // account_id is the stable provider identity. Keep the grant's email
+    // metadata current when the provider changes it without changing the
+    // underlying account.
+    if a.account_id != b.account_id {
         Err(BrokerError::IdentityMismatch)
     } else {
         Ok(())

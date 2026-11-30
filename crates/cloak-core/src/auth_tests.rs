@@ -52,9 +52,10 @@ assert home.name in ('.pending-login','.pending-refresh')
 def emit(v): print(json.dumps(v),flush=True)
 def jwt(v): return 'synthetic.'+base64.urlsafe_b64encode(json.dumps(v).encode()).decode().rstrip('=')+'.signature'
 def save():
- email='wrong@example.com' if mode=='wrong' else ('replacement@example.com' if mode=='replacement' else 'alpha@example.com')
+ email='wrong@example.com' if mode=='wrong' else ('replacement@example.com' if mode=='replacement' else ('renamed@example.com' if mode=='renamed' else 'alpha@example.com'))
+ account_id='wrong-account' if mode=='wrong' else ('replacement-account' if mode=='replacement' else 'synthetic-account')
  access=jwt({'exp':int(time.time())+864000,'https://api.openai.com/profile':{'email':email},'https://api.openai.com/auth':{'chatgpt_plan_type':'plus'}})
- tokens={"_".join(("access", "token")):access,"_".join(("id", "token")):jwt({'email':email,'exp':1}),"_".join(("refresh", "token")):'synthetic-new-refresh','account_id':'synthetic-account'}
+ tokens={"_".join(("access", "token")):access,"_".join(("id", "token")):jwt({'email':email,'exp':1}),"_".join(("refresh", "token")):'synthetic-new-refresh','account_id':account_id}
  data={'auth_mode':'chatgpt','tokens':tokens}
  (home/'auth.json').write_text(json.dumps(data))
 for line in sys.stdin:
@@ -367,6 +368,24 @@ fn wrong_account_does_not_overwrite_existing_auth() {
     let status = auth_status(&f.config, &f.name).unwrap();
     assert_eq!(status.state, AuthState::ReauthRequired);
     assert_eq!(status.message.as_deref(), Some(Failure::Identity.message()));
+}
+
+#[test]
+fn same_account_id_allows_email_change_without_identity_reset() {
+    let f = Fixture::new();
+    f.seed(now() + 864000);
+
+    let status = login_with(
+        &f.config,
+        &f.name,
+        &f.provider("renamed"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    )
+    .unwrap();
+
+    assert_eq!(status.email.as_deref(), Some("renamed@example.com"));
+    assert_eq!(status.state, AuthState::Connected);
 }
 #[test]
 fn cancellation_keeps_existing_auth_and_cleans_pending_login() {

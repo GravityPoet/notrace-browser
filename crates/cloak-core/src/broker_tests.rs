@@ -687,6 +687,28 @@ fn repeated_handoff_is_idempotent_and_identity_change_is_rejected() {
 }
 
 #[test]
+fn same_account_id_accepts_an_email_change_and_updates_metadata() {
+    let (_dir, store) = store();
+    store
+        .import_grant(
+            "profile-1",
+            &grant_body("old@example.com", "acct-1", "refresh-a", now() + 3600),
+        )
+        .unwrap();
+
+    let updated = store
+        .import_grant(
+            "profile-1",
+            &grant_body("new@example.com", "acct-1", "refresh-b", now() + 3600),
+        )
+        .unwrap();
+
+    assert_eq!(updated.email, "new@example.com");
+    assert_eq!(updated.account_id, "acct-1");
+    assert_eq!(updated.generation, 2);
+}
+
+#[test]
 fn refresh_rotates_and_preserves_omitted_refresh_token() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();

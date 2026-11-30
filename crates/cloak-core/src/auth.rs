@@ -645,6 +645,20 @@ fn ensure_identity(
     if identity_detached {
         return Ok(());
     }
+
+    // account_id is the stable provider identity. An email can change while
+    // the underlying ChatGPT account remains the same, so only fall back to
+    // email when one side does not expose an account ID.
+    if let (Some(old_id), Some(new_id)) = (
+        old.and_then(|credentials| credentials.account_id.as_deref()),
+        new.account_id.as_deref(),
+    ) {
+        if old_id != new_id {
+            return Err(Failure::Identity);
+        }
+        return Ok(());
+    }
+
     let expected = old
         .and_then(|c| c.email.as_deref())
         .or_else(|| name.contains('@').then_some(name));
