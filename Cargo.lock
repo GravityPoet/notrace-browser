@@ -520,7 +520,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "cloak-broker"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "cloak-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "cloak-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "cloak-picker"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cloak-core",
  "objc2-app-kit",

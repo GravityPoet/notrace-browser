@@ -12,8 +12,8 @@
 ## Versioning
 
 - Version source: `Cargo.toml` `[workspace.package].version`, mirrored by `cloak-picker/package.json`, `cloak-picker/package-lock.json`, and `cloak-picker/src-tauri/tauri.conf.json`.
-- Current release version: `0.1.1`.
-- Tag format: annotated `v<version>`; `v0.1.0` is immutable, so the current patch target is `v0.1.1`.
+- Current release version: `0.1.2`.
+- Tag format: annotated `v<version>`; `v0.1.1` is immutable, so the current patch target is `v0.1.2`.
 - Changelog source: shipped customer value from commits since the previous tag (there is no tracked CHANGELOG yet), plus the bilingual release notes supplied to GitHub.
 - Release type: stable source release unless the user explicitly requests draft or prerelease.
 
@@ -21,7 +21,10 @@
 
 - Clean working tree; unrelated local changes are never staged.
 - Exact target commit and version are recorded before the first remote write.
-- SSH access to `origin` is available for branch/tag pushes.
+- SSH access to `origin` is preferred for branch/tag pushes; if SSH public-key
+  authentication fails, use the authenticated HTTPS helper
+  `git -c credential.helper='!gh auth git-credential' push <https-url> <ref>`
+  without changing the repository remote.
 - An authenticated GitHub API client (`gh auth status`) is available before creating a GitHub Release.
 - macOS 12+, Xcode Command Line Tools, Rust toolchain, Node.js 20+, and npm are available for the native release gate.
 - The wrapper pin, lockfile, updater constant, compatibility matrix, TCC runtime identity, `current.sha256`, staging-space check, rollback retention, and headed challenge contract all pass as defined by `docs/RELEASE-CONTRACT.md`.
@@ -74,19 +77,19 @@ release, create an archive from the exact tag and a detached checksum:
 ```bash
 cd "$(git rev-parse --show-toplevel)"
 mkdir -p dist
-git archive --format=tar.gz --prefix=notrace-browser-v0.1.1/ v0.1.1 > dist/notrace-browser-v0.1.1.tar.gz
-shasum -a 256 dist/notrace-browser-v0.1.1.tar.gz > dist/notrace-browser-v0.1.1.tar.gz.sha256
+git archive --format=tar.gz --prefix=notrace-browser-v0.1.2/ v0.1.2 > dist/notrace-browser-v0.1.2.tar.gz
+shasum -a 256 dist/notrace-browser-v0.1.2.tar.gz > dist/notrace-browser-v0.1.2.tar.gz.sha256
 ```
 
 ### GitHub distribution
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
-git tag -a v0.1.1 -m "NoTrace Browser v0.1.1"
+git tag -a v0.1.2 -m "NoTrace Browser v0.1.2"
 git push origin main
-git push origin v0.1.1
-gh release create v0.1.1 dist/notrace-browser-v0.1.1.tar.gz dist/notrace-browser-v0.1.1.tar.gz.sha256 \
-  --title "NoTrace Browser v0.1.1" --notes-file /tmp/notrace-browser-v0.1.1-notes.md
+git push origin v0.1.2
+gh release create v0.1.2 dist/notrace-browser-v0.1.2.tar.gz dist/notrace-browser-v0.1.2.tar.gz.sha256 \
+  --title "NoTrace Browser v0.1.2" --notes-file /tmp/notrace-browser-v0.1.2-notes.md
 ```
 
 The release notes must contain complete `English` and `中文` sections with the
@@ -96,12 +99,12 @@ or redistributed by this repository.
 ## Verification
 
 - Local: all commands in `Verify` pass; the archive checksum matches after a temporary download; `git show --check` and `git status --short --branch` are clean.
-- GitHub: `git ls-remote origin refs/heads/main refs/tags/v0.1.1` points to the intended commit/tag, and `gh release view v0.1.1 --json name,tagName,isDraft,isPrerelease,url,assets` shows the two expected assets.
+- GitHub: `git ls-remote origin refs/heads/main refs/tags/v0.1.2` points to the intended commit/tag, and `gh release view v0.1.2 --json name,tagName,isDraft,isPrerelease,url,assets` shows the two expected assets.
 - Package install/download: download the public source archive to a temporary directory, verify its SHA-256, extract it, and confirm the top-level directory and `LICENSE`/`docs/RELEASE-CONTRACT.md` are present.
 
 ## Rollback
 
-- Before branch/tag push: remove only the local unpushed tag with `git tag -d v0.1.1`; restore code with a new corrective commit, never rewrite public history.
+- Before branch/tag push: remove only the local unpushed tag with `git tag -d v0.1.2`; restore code with a new corrective commit, never rewrite public history.
 - After branch push: publish a corrective commit to `main`; do not force-push.
 - After tag push: keep the immutable tag; if the release is not acceptable, mark the GitHub Release draft or prerelease and publish a replacement patch version after verification.
 - After GitHub Release creation: edit the release to draft/prerelease or publish a corrective release; do not delete or overwrite a public tag without explicit P0 approval.
