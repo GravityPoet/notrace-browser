@@ -148,6 +148,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps(Handler.completed_grant).encode())
             return
+        if self.path.endswith("/cpa") and settings.get("enabled") is False:
+            Handler.metadata["cpa_enabled"] = False
+            Handler.metadata["cpa_sync_error"] = None
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(Handler.metadata).encode())
+            return
         if not self.path.endswith("/cpa") or settings.get("enabled") is not True:
             self.send_error(400)
             return

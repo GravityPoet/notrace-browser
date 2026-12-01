@@ -25,6 +25,9 @@ pub struct ProfileMetadata {
     pub owner: String,
     pub profile_id: String,
     pub serial: u64,
+    /// User-facing email after an explicit identity switch. Never a storage key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_name: Option<String>,
     pub identity_schema_version: u32,
     pub hardware_profile_id: String,
     pub gpu_bucket: String,
@@ -38,6 +41,7 @@ impl ProfileMetadata {
             owner: PROFILE_OWNER.to_string(),
             profile_id: random_profile_id(),
             serial,
+            authorized_name: None,
             identity_schema_version: IDENTITY_SCHEMA_VERSION,
             hardware_profile_id: HARDWARE_PROFILE_ID.to_string(),
             gpu_bucket: gpu_bucket_for_seed(seed).to_string(),
@@ -56,6 +60,7 @@ impl ProfileMetadata {
             owner: PROFILE_OWNER.to_string(),
             profile_id: profile_id.to_string(),
             serial,
+            authorized_name: None,
             identity_schema_version: IDENTITY_SCHEMA_VERSION,
             hardware_profile_id: HARDWARE_PROFILE_ID.to_string(),
             gpu_bucket: gpu_bucket.to_string(),
@@ -195,6 +200,7 @@ fn heal_backup_replicas(
                 metadata.is_some_and(|metadata| {
                     metadata.profile_id == authoritative.profile_id
                         && metadata.serial == authoritative.serial
+                        && metadata.authorized_name == authoritative.authorized_name
                 })
             })
             .unwrap_or(false);
@@ -231,6 +237,12 @@ fn read_metadata_file(path: &Path) -> Result<Option<ProfileMetadata>> {
         .map_err(|err| CloakError::InvalidProfileMetadata(format!("{}: {err}", path.display())))?;
     validate_metadata(&metadata, path)?;
     Ok(Some(metadata))
+}
+
+pub(crate) fn stored_authorized_name_matches(dir: &Path, email: &str) -> Result<bool> {
+    Ok(read_metadata_file(&dir.join(PROFILE_METADATA_NAME))?
+        .and_then(|m| m.authorized_name)
+        .is_some_and(|name| name.eq_ignore_ascii_case(email)))
 }
 
 fn validate_metadata(metadata: &ProfileMetadata, path: &Path) -> Result<()> {
@@ -282,7 +294,7 @@ fn quarantine_corrupt_metadata(current: &Path) -> Result<()> {
     Ok(())
 }
 
-fn metadata_lock(config: &CloakConfig) -> Result<File> {
+pub(crate) fn metadata_lock(config: &CloakConfig) -> Result<File> {
     fs::create_dir_all(&config.account_base)?;
     secure_dir(&config.account_base)?;
     let path = config.account_base.join(PROFILE_METADATA_LOCK);

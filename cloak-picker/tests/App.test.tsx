@@ -14,6 +14,7 @@ import App, {
   readMockAccountsForTest,
   resetMockCommandsForTest,
   setMockRunningAccountForTest,
+  setMockAuthorizedNameForTest,
   setMockCloseSeatsForTest,
   setMockBrokerAccountsForTest,
   setMockMarkForTest,
@@ -963,6 +964,25 @@ describe("Cloak Picker dialog regressions", () => {
     expect(document.querySelector(".accountCopyStatus")?.textContent).toBe(
       "已复制账号 demo-alpha@example.com",
     );
+  });
+
+  it("uses the authorized email for display and copy while retaining the storage name", async () => {
+    setMockAuthorizedNameForTest("demo-alpha@example.com", "replacement@example.com");
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label="重新读取账号列表"]')!);
+    await settle(240);
+
+    const row = accountRow("replacement@example.com");
+    expect(row.querySelector(".accountStorageName")?.textContent).toBe("环境：demo-alpha@example.com");
+    await click(row);
+    expect(document.querySelector(".workbenchAccountHeader h1")?.textContent).toBe("replacement@example.com");
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    await click(document.querySelector<HTMLButtonElement>(".accountNameCopy")!);
+    expect(writeText).toHaveBeenCalledWith("replacement@example.com");
   });
 
   it("ellipsizes path rows without truncating the copied path", async () => {

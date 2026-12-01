@@ -381,6 +381,9 @@ impl CloakConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     pub name: String,
+    /// Optional display label; native commands always address `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_name: Option<String>,
     pub profile_path: PathBuf,
     pub profile_id: String,
     pub serial: u64,
@@ -834,6 +837,7 @@ pub fn read_account(config: &CloakConfig, name: &str) -> Result<Account> {
 
     Ok(Account {
         name: name.to_string(),
+        authorized_name: metadata.authorized_name,
         profile_path,
         profile_id: metadata.profile_id,
         serial: metadata.serial,
@@ -950,11 +954,82 @@ pub fn rename_account(config: &CloakConfig, old_name: &str, new_name: &str) -> R
     }
     let seed = pinned_seed(&old_path)?.unwrap_or_else(|| legacy_seed(old_name));
     profile_metadata::ensure_profile_metadata(config, old_name, &old_path, &seed)?;
+    let guard = profile_metadata::metadata_lock(config)?;
+    let mut metadata = profile_metadata::require_profile_owner(&old_path)?;
+    // An explicit directory rename is a user-authored display choice. Do not
+    // let an older automatically synchronized OAuth label override it.
+    metadata.authorized_name = None;
     write_secret_atomic(&old_path.join(".cloak-seed"), &seed)?;
     fs::rename(&old_path, &new_path)?;
+    profile_metadata::replace_profile_metadata_all(&new_path, &metadata)?;
     sync_directory(&config.account_base)?;
     secure_account_dir(&new_path)?;
+    drop(guard);
     read_account(config, new_name)
+}
+
+/// Update only a verified email label. OAuth may leave Chromium using this
+/// directory; moving it would split the browser session from the environment.
+pub fn sync_authorization_name(
+    config: &CloakConfig,
+    name: &str,
+    profile_id: &str,
+    previous_email: &str,
+    email: &str,
+) -> Result<Account> {
+    validate_account_name(name)?;
+    validate_account_name(email)?;
+    let valid_email = |s: &str| {
+        s.split_once('@')
+            .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('@'))
+    };
+    if !valid_email(previous_email) || !valid_email(email) {
+        return Err(CloakError::InvalidAccountName);
+    }
+    let auth = auth_status(config, name)?;
+    if !auth
+        .email
+        .as_deref()
+        .is_some_and(|current| current.eq_ignore_ascii_case(email))
+    {
+        return Err(CloakError::Auth("当前授权邮箱已变化，未改环境名称".into()));
+    }
+    let dir = config.profile_dir(name);
+    {
+        let _guard = profile_metadata::metadata_lock(config)?;
+        let mut metadata = profile_metadata::require_profile_owner(&dir)?;
+        let label = metadata.authorized_name.as_deref().unwrap_or(name);
+        if metadata.profile_id != profile_id
+            || !(label.eq_ignore_ascii_case(previous_email) || label.eq_ignore_ascii_case(email))
+        {
+            return Err(CloakError::Auth("环境或名称已变化，保留当前名称".into()));
+        }
+        if label != email {
+            // Two environments can have different grants. Do not silently
+            // label this one as another existing (including trashed) profile.
+            for entry in fs::read_dir(&config.account_base)? {
+                let entry = entry?;
+                let other = entry.file_name();
+                let Some(other) = other.to_str() else {
+                    continue;
+                };
+                if other == name
+                    || validate_account_name(other).is_err()
+                    || !entry.file_type()?.is_dir()
+                {
+                    continue;
+                }
+                if other.eq_ignore_ascii_case(email)
+                    || profile_metadata::stored_authorized_name_matches(&entry.path(), email)?
+                {
+                    return Err(CloakError::AccountExists(email.into()));
+                }
+            }
+            metadata.authorized_name = (name != email).then(|| email.to_owned());
+            profile_metadata::replace_profile_metadata_all(&dir, &metadata)?;
+        }
+    }
+    read_account(config, name)
 }
 
 pub fn delete_account(config: &CloakConfig, name: &str) -> Result<()> {

@@ -24,7 +24,7 @@ export type CodexQuotaSnapshot = {
   windows: CodexQuotaWindow[]; reset_count: number | null; reset_count_available: boolean;
 };
 type CodexQuotaResetResult = { outcome: "reset" | "already_redeemed" | "nothing_to_reset" | "no_credit" };
-export type BrokerRow = { name: string; profile_id: string; trashed: boolean; local: AuthStatus; remote: BrokerMetadata | null };
+export type BrokerRow = { name: string; authorized_name?: string | null; profile_id: string; trashed: boolean; local: AuthStatus; remote: BrokerMetadata | null };
 export type BrokerOverview = { configured: boolean; endpoint: string | null; connected: boolean; message: string | null; accounts: BrokerRow[]; unmatched: BrokerMetadata[] };
 type BrokerJsonFormat = "cockpit_tools" | "auth_json" | "cpa" | "sub2api";
 type BrokerJsonTransferSummary = { path: string; format: string; account_count: number; refresh_token_exported: boolean };
@@ -79,7 +79,7 @@ function nextBillingReference(value: string | null | undefined) {
 }
 function syncLabel(enabled: boolean, synced: number | null, generation: number, error: string | null) {
   if (error === "consumer_missing") return errors.consumer_missing;
-  if (!enabled) return synced === generation ? "已暂停自动同步" : "待同步新凭据";
+  if (!enabled) return synced === generation ? "已暂停并移出 CPA" : "待同步新凭据";
   if (error) return errors[error] ?? "同步未完成";
   return synced === generation ? "已同步" : "等待同步";
 }
@@ -155,12 +155,13 @@ export function authorizationState(row: BrokerRow): BrokerAuthorizationState {
   if (row.local.state === "missing") return "never_authorized";
   return row.local.state === "reauth_required" ? "reauth_required" : "authorized";
 }
-export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false, focusedAccount = "", selectedProfileId, selectedAccount, accountVisible = true, searchControls, workbenchHeader, browserBusy = false, children, onOverviewChange, onImportedAccount }: {
+export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false, focusedAccount = "", selectedProfileId, selectedAccount, accountVisible = true, searchControls, workbenchHeader, browserBusy = false, children, onOverviewChange, onImportedAccount, onAuthorizationNameSynced }: {
   call?: AuthCall; onBusyChange?: (busy: boolean) => void; embedded?: boolean; focusedAccount?: string;
   selectedProfileId?: string; selectedAccount?: Pick<BrokerRow, "name" | "trashed">; accountVisible?: boolean; searchControls?: ReactNode;
   workbenchHeader?: ReactNode | ((authorizationAction: ReactNode) => ReactNode); browserBusy?: boolean;
   children?: ReactNode; onOverviewChange?: (overview: BrokerOverview) => void;
   onImportedAccount?: (profileId: string) => void;
+  onAuthorizationNameSynced?: (storageName: string) => Promise<void> | void;
 }) {
   const workbench = selectedProfileId !== undefined;
   const [overview, setOverview] = useState<BrokerOverview | null>(null);
@@ -369,8 +370,9 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
   async function browserLogin(row: BrokerRow) {
     if (browserBusy) throw new Error("浏览器正在启动或关闭，请稍后再授权");
     setLogin({ name: row.name, phase: "preparing", cancelling: false });
-    await call("login_account_auth", { name: row.name });
+    const status = await call<AuthStatus>("login_account_auth", { name: row.name });
     if (mounted.current) setLogin({ name: row.name, phase: "handoff", cancelling: false });
+    return status;
   }
   async function manage(row: BrokerRow) {
     try {
@@ -402,31 +404,69 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     }
   }
   async function resetIdentityAndReauthorize(row: BrokerRow) {
+    const oldAuthorizationEmail = row.remote?.email ?? row.local.email ?? "";
     const running = await call<boolean>("account_is_running", { name: row.name });
     if (running) {
       throw new Error("账号正在运行，请先关闭浏览器窗口后再切换授权账号");
     }
     const result = await call<{ old_email: string; cpa_archived_files: number }>("broker_reset_identity", { name: row.name });
+    const switchAccountName = row.name;
     await read();
     if (mounted.current) {
       setMessage(result.old_email
         ? `旧授权 ${result.old_email} 已归档，正在打开新的授权页面…`
         : "旧授权已清理，正在打开新的授权页面…");
     }
-    await browserLogin(row);
+    const loginStatus = await browserLogin(row);
     const shouldPushToBroker = overviewRef.current?.connected ?? brokerConnected;
+    let newAuthorizationEmail = loginStatus?.email ?? "";
     if (shouldPushToBroker) {
       try {
-        await call("broker_push_account", { name: row.name });
+        const metadata = await call<BrokerMetadata>("broker_push_account", { name: switchAccountName });
+        newAuthorizationEmail = metadata.email;
       } catch (caught) {
         try { await read(); } catch { /* Keep the original handoff failure visible. */ }
         throw caught;
       }
       await read();
     }
+
+    // The account directory name is also the user-facing environment name.
+    // Only migrate an email-shaped name that still equals the old OAuth email;
+    // custom labels such as "工作号" must never be overwritten implicitly.
+    const currentEnvironmentLabel = row.authorized_name ?? row.name;
+    const shouldSyncEnvironmentName = Boolean(
+      oldAuthorizationEmail
+      && newAuthorizationEmail
+      && currentEnvironmentLabel.toLocaleLowerCase() === oldAuthorizationEmail.toLocaleLowerCase()
+      && currentEnvironmentLabel.toLocaleLowerCase() !== newAuthorizationEmail.toLocaleLowerCase(),
+    );
+    let environmentName = currentEnvironmentLabel;
+    if (shouldSyncEnvironmentName) {
+      try {
+        const synced = await call<{ name: string; authorized_name?: string | null }>("sync_authorization_name", {
+          name: switchAccountName,
+          profileId: row.profile_id,
+          previousEmail: oldAuthorizationEmail,
+          email: newAuthorizationEmail,
+        });
+        environmentName = synced.authorized_name ?? synced.name;
+        await onAuthorizationNameSynced?.(synced.name);
+        await read();
+      } catch (caught) {
+        // Authorization has already succeeded. Keep it intact and report the
+        // naming conflict separately instead of presenting the switch as a
+        // failed authorization or attempting to overwrite another profile.
+        if (mounted.current) setMessage(`新的授权账号已保存，但环境名称未同步：${String(caught).replace(/^Error:\s*/, "")}`);
+      }
+    }
     if (mounted.current) {
       setIdentityResetTarget(null);
-      setMessage(shouldPushToBroker ? "新的授权账号已接入 Broker，请按需同步到 CPA" : "新的授权账号已保存");
+      if (environmentName !== currentEnvironmentLabel) {
+        setMessage(shouldPushToBroker ? `已切换到 ${environmentName}，并接入 Broker；请按需同步到 CPA` : `已切换到 ${environmentName}`);
+      } else if (!shouldSyncEnvironmentName) {
+        setMessage(shouldPushToBroker ? "新的授权账号已接入 Broker，请按需同步到 CPA" : "新的授权账号已保存");
+      }
     }
   }
   async function updateCpa(row: BrokerRow, enabled: boolean) {
@@ -451,7 +491,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
         // unrelated operation changes state.
         setError("");
         setErrorTarget("");
-        setMessage(enabled ? "最新凭据已同步到 CPA，后续续期将自动同步" : "已暂停 CPA 自动同步");
+        setMessage(enabled ? "最新凭据已同步到 CPA，后续续期将自动同步" : "已暂停 CPA 自动同步，托管对象已移除");
       }
     } catch (caught) {
       if (mounted.current) setCpaAction(enabled ? { profileId: row.profile_id, enabled, pending: false } : null);
@@ -842,7 +882,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
               ? `未授权 · ${localStatus}`
               : `已授权 · ${localStatus}`;
       return <article className={`brokerRow ${historicalAuthorization ? "brokerRowHistorical" : ""}`} key={row.profile_id}>
-        <div className="brokerRowTop"><div className="brokerRowMain">{!workbench && <strong>{row.name}</strong>}<span className={`brokerAuthStatus brokerAuthStatus-${accountState}`}><span className={`brokerAuthDot brokerAuthDot-${accountState}`} aria-hidden="true" />{row.trashed ? "回收站账号" : "浏览器账号"} · {accountState === "unknown" ? "托管状态待确认" : accountStatusLabel}</span>{workbench && <div className="brokerPlanLine">
+        <div className="brokerRowTop"><div className="brokerRowMain">{!workbench && <strong>{row.authorized_name ?? row.name}</strong>}<span className={`brokerAuthStatus brokerAuthStatus-${accountState}`}><span className={`brokerAuthDot brokerAuthDot-${accountState}`} aria-hidden="true" />{row.trashed ? "回收站账号" : "浏览器账号"} · {accountState === "unknown" ? "托管状态待确认" : accountStatusLabel}</span>{workbench && <div className="brokerPlanLine">
           <span>{remote?.plan_type || row.local.plan_type ? `套餐：${planLabel(remote ? remote.plan_type : row.local.plan_type)}` : "套餐未知"}</span>
           {nextBilling && <>
             <span className="brokerBillingDate brokerBillingDate-next"><CalendarDays size={13} aria-hidden="true" /><span>下个账单日 {nextBilling.date}</span></span>

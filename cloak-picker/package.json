@@ -29,6 +29,7 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "source-map-js": "^1.2.4"
+    "source-map-js": "^1.2.4",
+    "ws": "^8.23.0"
   }
 }

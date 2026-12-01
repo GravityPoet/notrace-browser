@@ -33,6 +33,7 @@ struct Connection {
 #[derive(Serialize)]
 pub struct BrokerAccountRow {
     pub name: String,
+    pub authorized_name: Option<String>,
     pub profile_id: String,
     pub trashed: bool,
     pub local: AuthStatus,
@@ -139,6 +140,7 @@ pub fn broker_overview(config: &CloakConfig) -> Result<BrokerOverview> {
             .map(|i| remote.remove(i));
         rows.push(BrokerAccountRow {
             name: account.name,
+            authorized_name: account.authorized_name,
             profile_id: account.profile_id,
             trashed: account.trashed,
             local,

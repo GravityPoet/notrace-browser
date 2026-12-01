@@ -266,15 +266,16 @@ settings, and normal OAuth renewals preserve the enabled sync policy.
 
 The Picker's explicit CPA switch is a two-boundary state change, not only a
 Broker scheduler preference. Clicking **暂停 CPA 同步** sets `cpa_enabled=false`
-and atomically writes `disabled=true` into the managed access-only CPA
-projection, while retaining the file and its empty `refresh_token`. Clicking
-**同步到 CPA** is the explicit inverse: it writes the current access-only
-projection with `disabled=false` and then enables automatic Broker projection.
-The Broker keeps a marker for an explicit pause so its scheduler reasserts the
-disabled consumer state if another process changes the file; ordinary token
-renewals preserve an operator-owned `disabled` value and do not silently
-re-enable it. The Picker reports success only after the Broker has completed
-the consumer-file mutation.
+and removes the managed access-only CPA projection from the CPA directory. This
+prevents CPA from rediscovering a disabled object and silently restoring its
+automatic refresh frequency; the encrypted Broker grant remains available for
+an explicit later sync. Clicking **同步到 CPA** is the explicit inverse: it
+recreates the current access-only projection with an empty `refresh_token` and
+then enables automatic Broker projection. The Broker keeps a marker for an
+explicit pause so its scheduler removes a recreated managed file again rather
+than re-enabling it. Ordinary token renewals preserve an operator-owned CPA
+file and do not silently overwrite it. The Picker reports success only after
+the Broker has completed the consumer-file mutation.
 
 When a local environment must move to a different OAuth identity, Picker always
 offers the **切换授权账号** action for an already-authorized environment; it does

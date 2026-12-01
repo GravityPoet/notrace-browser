@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use tempfile::TempDir;
 
 struct Fixture {
@@ -512,6 +514,41 @@ fn detached_identity_can_bind_a_different_email_after_reset() {
         auth_status(&f.config, &f.name).unwrap().state,
         AuthState::Connected
     );
+}
+
+#[test]
+fn authorization_name_sync_stores_alias_without_moving_browser_profile() {
+    let f = Fixture::new();
+    f.seed(now() + 864000);
+    fixture_auth(
+        &f.home,
+        "replacement@example.com",
+        now() + 864000,
+        "replacement",
+    );
+    let profile_id = crate::read_account(&f.config, &f.name).unwrap().profile_id;
+    let original_path = f.config.profile_dir(&f.name);
+    let original_inode = std::fs::metadata(&original_path).unwrap().ino();
+
+    let synced = crate::sync_authorization_name(
+        &f.config,
+        &f.name,
+        &profile_id,
+        &f.name,
+        "replacement@example.com",
+    )
+    .unwrap();
+
+    assert_eq!(synced.name, f.name);
+    assert_eq!(
+        synced.authorized_name.as_deref(),
+        Some("replacement@example.com")
+    );
+    assert_eq!(
+        std::fs::metadata(&original_path).unwrap().ino(),
+        original_inode
+    );
+    assert!(!f.config.profile_dir("replacement@example.com").exists());
 }
 
 #[test]

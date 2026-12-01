@@ -193,6 +193,10 @@ fn desktop_import_server(
                 }
                 Err(error) => panic!("synthetic server accept failed: {error}"),
             };
+            // macOS may inherit O_NONBLOCK from the listener. Make the
+            // accepted connection blocking before using BufReader; the read
+            // timeout below still bounds a fixture that stops sending data.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
@@ -1100,7 +1104,7 @@ fn cpa_updates_preserve_operator_disabled_state_and_never_write_rt() {
 }
 
 #[test]
-fn explicit_cpa_pause_disables_consumer_and_explicit_sync_reenables_it() {
+fn explicit_cpa_pause_removes_consumer_and_explicit_sync_recreates_it() {
     let dir = tempfile::tempdir().unwrap();
     let cpa = tempfile::tempdir().unwrap();
     let config = BrokerConfig {
@@ -1128,17 +1132,29 @@ fn explicit_cpa_pause_disables_consumer_and_explicit_sync_reenables_it() {
     let paused = store.set_cpa_enabled("alpha", false).unwrap();
     assert!(!paused.cpa_enabled);
     assert_eq!(paused.cpa_sync_error, None);
-    let projection: Value =
-        serde_json::from_str(&fs::read_to_string(&destination).unwrap()).unwrap();
-    assert_eq!(projection["disabled"], true);
-    assert_eq!(projection["refresh_token"], "");
+    assert!(!destination.exists());
 
     // A scheduler pass must not silently reopen a Picker-paused account.
     let still_paused = store.sync_cpa("alpha").unwrap();
     assert!(!still_paused.cpa_enabled);
-    let projection: Value =
-        serde_json::from_str(&fs::read_to_string(&destination).unwrap()).unwrap();
-    assert_eq!(projection["disabled"], true);
+    assert!(!destination.exists());
+
+    // Even if another process recreates the old managed object, the scheduler
+    // must remove it again while the Picker pause marker is active.
+    fs::write(
+        &destination,
+        json!({
+            "email": "alpha@example.com",
+            "account_id": "acct-1",
+            "refresh_owner": "notrace_broker",
+            "notrace_key": "alpha",
+            "refresh_token": ""
+        })
+        .to_string(),
+    )
+    .unwrap();
+    store.sync_cpa("alpha").unwrap();
+    assert!(!destination.exists());
 
     let resumed = store.set_cpa_enabled("alpha", true).unwrap();
     assert!(resumed.cpa_enabled);

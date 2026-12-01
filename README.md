@@ -134,7 +134,9 @@ different OAuth account, Picker guides the user into the same explicit switch
 confirmation instead of silently replacing the old grant. CPA files that still
 contain a `refresh_token` belong to an external refresh authority and are left
 in place for explicit handling. An email change with the same provider
-`account_id` is treated as the same authorization identity.
+`account_id` is treated as the same authorization identity. Clicking **暂停 CPA
+同步** removes a NoTrace-managed access-only CPA object; only an explicit
+**同步到 CPA** recreates it and resumes automatic projection.
 
 After installing Picker, `packaging/install-auth-refresh.sh` installs a macOS LaunchAgent that runs the bundled `cloak` at login and every 24 hours. It performs a real refresh only for due NoTrace-owned grants; `packaging/uninstall-auth-refresh.sh` removes the job. NoTrace does not edit Cockpit's SQLite, Keychain, or sidecar credentials, and does not claim that CPA/Cockpit imported a refreshed token without a verified handoff.
 

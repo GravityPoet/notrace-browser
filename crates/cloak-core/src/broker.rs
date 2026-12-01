@@ -235,10 +235,9 @@ struct Grant {
     cpa_sync_error: Option<BrokerError>,
     #[serde(default)]
     cpa_sync_suspended: bool,
-    /// The last CPA enable/disable action came from Broker. This lets an
-    /// explicit Picker resume clear the `disabled` flag it previously wrote,
-    /// while preserving an operator's independent CPA disablement during
-    /// ordinary token projection.
+    /// The last CPA enable/disable action came from Broker. This marker lets
+    /// the scheduler distinguish an explicit Picker pause from an operator's
+    /// independent CPA state.
     #[serde(default)]
     cpa_disabled_by_broker: bool,
     #[serde(default)]
@@ -748,9 +747,9 @@ impl BrokerStore {
         current.cpa_sync_suspended = false;
         current.cpa_sync_error = None;
         // A Picker action is authoritative for the CPA consumer file. Keep a
-        // durable marker until the matching explicit resume has applied the
-        // inverse state; ordinary scheduled token projection must not claim
-        // ownership of an operator's independent disabled flag.
+        // durable marker until the matching explicit resume has recreated the
+        // projection; ordinary scheduled token projection must not recreate a
+        // paused account.
         current.cpa_disabled_by_broker = !enabled;
         if enabled {
             current.cpa_synced_generation = None;
@@ -762,8 +761,7 @@ impl BrokerStore {
 
     /// Apply an explicit Picker CPA state change to the consumer file before
     /// returning success. `cpa_enabled` alone only controls Broker's scheduler;
-    /// CPA reads the projection's own `disabled` field, so changing only the
-    /// encrypted grant leaves the consumer visibly/routinely enabled.
+    /// the consumer also needs its managed object removed or recreated.
     fn apply_cpa_projection(&self, key: &str, grant: &mut Grant) -> BrokerResult<()> {
         let Some(directory) = self.config.cpa_auth_dir.as_ref() else {
             // A local Broker without a configured CPA consumer has no file to
@@ -775,7 +773,21 @@ impl BrokerStore {
             return Err(BrokerError::Storage);
         }
         let (destination, existing, legacy) = cpa_destination(directory, key, grant)?;
-        let mut existing = existing;
+
+        if !grant.cpa_enabled {
+            // An explicit Picker pause removes the managed CPA object instead
+            // of leaving a disabled file for CPA to rediscover/re-enable. The
+            // grant remains encrypted in Broker, and an explicit later sync
+            // recreates the access-only projection from that grant.
+            let managed_path = legacy.as_deref().unwrap_or(&destination);
+            if existing.is_some() && managed_path.exists() {
+                reject_link(managed_path)?;
+                fs::remove_file(managed_path).map_err(|_| BrokerError::Storage)?;
+                crate::sync_directory(directory).map_err(|_| BrokerError::Storage)?;
+            }
+            return Ok(());
+        }
+
         if let Some(legacy) = legacy {
             reject_link(&destination)?;
             if destination.exists() {
@@ -783,21 +795,6 @@ impl BrokerStore {
             }
             fs::rename(&legacy, &destination).map_err(|_| BrokerError::Storage)?;
             crate::sync_directory(directory).map_err(|_| BrokerError::Storage)?;
-        }
-
-        if !grant.cpa_enabled {
-            // Pausing is a consumer-state mutation, not a deletion. Keep the
-            // access-only file so CPA immediately stops using the account and
-            // an explicit later sync can re-enable the same projection.
-            if let Some(mut projection) = existing.take() {
-                let already_disabled =
-                    projection.get("disabled").and_then(Value::as_bool) == Some(true);
-                projection["disabled"] = Value::Bool(true);
-                if !already_disabled {
-                    write_cpa_projection_atomic(&destination, &projection.to_string())?;
-                }
-            }
-            return Ok(());
         }
 
         let mut projection =
@@ -838,7 +835,7 @@ impl BrokerStore {
         if !grant.cpa_enabled || grant.cpa_sync_suspended {
             if !grant.cpa_enabled && grant.cpa_disabled_by_broker {
                 // Reassert an explicit Picker pause if an operator or another
-                // process manually turned the CPA file back on.
+                // process recreates the managed CPA file.
                 let previous_error = grant.cpa_sync_error;
                 match self.apply_cpa_projection(key, &mut grant) {
                     Ok(()) => grant.cpa_sync_error = None,
@@ -950,7 +947,10 @@ impl BrokerStore {
                     continue;
                 }
             };
-            if current.cpa_enabled && current.error.is_none() && !current.in_flight {
+            if (current.cpa_enabled || current.cpa_disabled_by_broker)
+                && current.error.is_none()
+                && !current.in_flight
+            {
                 match self.sync_cpa(&current.key) {
                     Err(error @ (BrokerError::Storage | BrokerError::InputTooLarge)) => {
                         storage_error = Some(error);

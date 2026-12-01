@@ -675,6 +675,20 @@ async fn rename_account(old_name: String, new_name: String) -> Result<Account, S
 }
 
 #[tauri::command]
+async fn sync_authorization_name(
+    name: String,
+    profile_id: String,
+    previous_email: String,
+    email: String,
+) -> Result<Account, String> {
+    run_blocking(move || {
+        cloak_core::sync_authorization_name(&config()?, &name, &profile_id, &previous_email, &email)
+            .map_err(|err| err.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn delete_account(name: String) -> Result<(), String> {
     run_blocking(move || core_delete_account(&config()?, &name).map_err(|err| err.to_string()))
         .await
@@ -1445,6 +1459,7 @@ pub fn run() {
             cancel_workspace_operation,
             create_account,
             rename_account,
+            sync_authorization_name,
             delete_account,
             permanently_delete_account,
             restore_account,

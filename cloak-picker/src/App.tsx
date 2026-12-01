@@ -54,6 +54,7 @@ type MarkColor = (typeof markColorValues)[number];
 
 type Account = {
   name: string;
+  authorized_name?: string | null;
   profile_path: string;
   profile_id: string;
   serial: number;
@@ -72,6 +73,10 @@ type Account = {
   proxy_display: string;
   has_proxy: boolean;
 };
+
+function accountDisplayName(account: Pick<Account, "name" | "authorized_name">) {
+  return account.authorized_name ?? account.name;
+}
 
 type LaunchPlan = {
   account: string;
@@ -354,6 +359,7 @@ let mockChallengeAuditCancelled = false;
 let mockWorkspaceCancellation = false;
 const mockRunningAccounts = new Set<string>();
 const mockBrokerAccounts = new Map<string, BrokerMetadata>();
+const mockAuthorizedNames = new Map<string, string>();
 const mockCreatedAccounts = new Map<string, Account>();
 let mockCloseSeats: ForceCloseResult["seats"] = { active: 0, limit: 1 };
 
@@ -363,6 +369,7 @@ export function setMockCloseSeatsForTest(seats: ForceCloseResult["seats"]) {
 
 export function setMockBrokerAccountsForTest(records: BrokerMetadata[]) {
   mockBrokerAccounts.clear();
+  mockAuthorizedNames.clear();
   records.forEach(record => mockBrokerAccounts.set(record.email, record));
 }
 
@@ -381,6 +388,7 @@ export function resetMockCommandsForTest() {
   mockWorkspaceCancellation = false;
   mockRunningAccounts.clear();
   mockBrokerAccounts.clear();
+  mockAuthorizedNames.clear();
   mockCreatedAccounts.clear();
   mockCloseSeats = { active: 0, limit: 1 };
 }
@@ -407,6 +415,10 @@ export function setMockMarkForTest(name: string, note: string, color: MarkColor 
 
 export function setMockRunningAccountForTest(name: string) {
   mockRunningAccounts.add(name);
+}
+
+export function setMockAuthorizedNameForTest(name: string, authorizedName: string) {
+  mockAuthorizedNames.set(name, authorizedName);
 }
 
 export function cancelNextMockChallengeAuditForTest() {
@@ -941,6 +953,11 @@ export default function App() {
     if (account) setSelectedName(account.name);
   }
 
+  async function handleAuthorizationNameSynced(storageName: string) {
+    await refresh(storageName, accountView);
+    setSelectedName(storageName);
+  }
+
   function selectManagedTagAccount(account: Account) {
     exitBulkSelection();
     setAccountSearch("");
@@ -990,11 +1007,11 @@ export default function App() {
     setBulkActionMenuOpen(false);
   }
 
-  async function copyAccountName(accountName: string) {
+  async function copyAccountName(accountKey: string, accountName = accountKey) {
     setError("");
     try {
       await copyTextToClipboard(accountName);
-      setCopiedAccountName(accountName);
+      setCopiedAccountName(accountKey);
       setCopyAnnouncement(`已复制账号 ${accountName}`);
     } catch (caught) {
       setCopiedAccountName("");
@@ -3529,6 +3546,7 @@ export default function App() {
             onBusyChange={handleBrokerBusyChange}
             browserBusy={busy || forceCloseBusy || Boolean(launchStatus && ["checking", "starting", "cancelling"].includes(launchStatus.phase))}
             onImportedAccount={handleImportedAuthorization}
+            onAuthorizationNameSynced={handleAuthorizationNameSynced}
             searchControls={workbenchSearch}
             workbenchHeader={(authorizationAction) => (
               <>
@@ -3550,8 +3568,8 @@ export default function App() {
                   <header className="workbenchAccountHeader">
                     <div className="titleBlock">
                       <div className={`accountNameControl ${selected && copiedAccountName === selected.name ? "copied" : ""}`}>
-                        <h1 className="accountNameHeading">{selected?.name ?? (hasAccountSearch ? "没有匹配账号" : "选择账号")}</h1>
-                        {selected && <button className="accountNameCopy" type="button" aria-label={`复制账号 ${selected.name}`} title={copiedAccountName === selected.name ? "已复制" : "复制账号邮箱"} onClick={() => void copyAccountName(selected.name)}>
+                        <h1 className="accountNameHeading">{selected ? selected.authorized_name ?? selected.name : (hasAccountSearch ? "没有匹配账号" : "选择账号")}</h1>
+                        {selected && <button className="accountNameCopy" type="button" aria-label={`复制账号 ${selected.authorized_name ?? selected.name}`} title={copiedAccountName === selected.name ? "已复制" : "复制账号邮箱"} onClick={() => void copyAccountName(selected.name, selected.authorized_name ?? selected.name)}>
                           {copiedAccountName === selected.name ? <Check size={15} /> : <Copy size={15} />}
                         </button>}
                       </div>
@@ -4234,7 +4252,8 @@ function AccountGroupSection({
                           <GripVertical size={14} />
                         </span>
                       )}
-                      <strong title={account.name}>{account.name}</strong>
+                      <strong title={accountDisplayName(account)}>{accountDisplayName(account)}</strong>
+                      {account.authorized_name && account.authorized_name !== account.name ? <small className="accountStorageName" title={`环境目录：${account.name}`}>环境：{account.name}</small> : null}
                       {account.note ? (
                         <span className="accountNoteIndicator" title={account.note} aria-label={`备注：${account.note}`}>
                           <MessageSquareText aria-hidden="true" size={13} />
@@ -4254,7 +4273,7 @@ function AccountGroupSection({
                           {account.trashed ? "回收站" : "活跃"} · {accountGroupLabel(account)}
                         </span>
                       ) : null}
-                      {account.marked ? (
+                    {account.marked ? (
                         <span
                           className={`accountMark ${account.mark_note ? "withNote" : ""}`}
                           style={markColorStyle(account.mark_color)}
@@ -4268,10 +4287,10 @@ function AccountGroupSection({
                           <span className="markDot" aria-hidden="true" />
                           {account.mark_note ? <span className="markNote">{middleTruncate(account.mark_note, 16)}</span> : null}
                         </span>
-                      ) : null}
-                      <code title={account.trashed ? "删除日期" : "创建日期"}>
+                    ) : null}
+                    <code title={account.trashed ? "删除日期" : "创建日期"}>
                         {formatCreatedDate(account.trashed ? account.deleted_at ?? 0 : account.created_at)}
-                      </code>
+                    </code>
                     </span>
 
                   </span>
@@ -6345,6 +6364,7 @@ function normalizeAccountSearch(value: string) {
 
 function accountSearchValues(account: Account, scope: AccountSearchScope): string[] {
   const group = accountGroupLabel(account);
+  const authorizedName = account.authorized_name ?? "";
   const tags = [
     account.mark_note ?? "",
     account.marked ? "已标记" : "",
@@ -6352,7 +6372,7 @@ function accountSearchValues(account: Account, scope: AccountSearchScope): strin
   ];
   switch (scope) {
     case "account":
-      return [account.name];
+      return [account.name, authorizedName];
     case "group":
       return [group];
     case "tag":
@@ -6361,7 +6381,7 @@ function accountSearchValues(account: Account, scope: AccountSearchScope): strin
       return [account.note ?? ""];
     case "all":
     default:
-      return [account.name, group, ...tags, account.note ?? ""];
+      return [account.name, authorizedName, group, ...tags, account.note ?? ""];
   }
 }
 
@@ -6937,7 +6957,7 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
   if (command === "active_account_auth") return null as T;
   if (command === "broker_overview") return {
     configured: true, connected: true, endpoint: "http://127.0.0.1:18555", message: null, unmatched: [],
-    accounts: accounts.map(account => ({ name: account.name, profile_id: account.profile_id, trashed: account.trashed,
+    accounts: accounts.map(account => ({ name: account.name, authorized_name: account.authorized_name ?? null, profile_id: account.profile_id, trashed: account.trashed,
       local: { account: account.name, state: "missing", email: null, plan_type: null, expires_at: null,
         last_refresh_at: null, auto_refresh: false, next_retry_at: null, authority: "no_trace", message: null },
       remote: mockBrokerAccounts.get(account.name) ?? null,
@@ -6952,6 +6972,12 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
       error: null, cpa_enabled: false, cpa_synced_generation: null, cpa_sync_error: null, cockpit_synced_generation: null };
     mockBrokerAccounts.set(requestedName, metadata);
     return metadata as T;
+  }
+  if (command === "sync_authorization_name") {
+    const account = accounts.find(account => account.name === requestedName) ?? accounts[0];
+    const email = String(args?.email ?? account.name);
+    mockAuthorizedNames.set(account.name, email);
+    return { ...account, authorized_name: email, name: account.name } as T;
   }
   if (command === "broker_reset_identity") {
     const account = accounts.find(account => account.name === requestedName) ?? accounts[0];
@@ -7196,15 +7222,19 @@ function mockAccounts(): Account[] {
   ];
   accounts.push(...mockCreatedAccounts.values());
   return accounts.map((account) => {
+    const authorizedName = mockAuthorizedNames.get(account.name);
+    const withAuthorizedName = authorizedName && authorizedName !== account.name
+      ? { ...account, authorized_name: authorizedName }
+      : account;
     const group = mockGroupOverrides.has(account.name)
       ? mockGroupOverrides.get(account.name) ?? null
-      : account.group;
+      : withAuthorizedName.group;
     const mark = mockMarkOverrides.get(account.name);
     const trashOverride = mockTrashedOverrides.get(account.name);
     const withTrash = trashOverride === undefined
-      ? account
+      ? withAuthorizedName
       : {
-          ...account,
+          ...withAuthorizedName,
           archived: false,
           trashed: trashOverride,
           deleted_at: trashOverride ? account.deleted_at ?? Date.now() * 1000 : null,

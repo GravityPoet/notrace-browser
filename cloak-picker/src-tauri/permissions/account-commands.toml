@@ -12,6 +12,7 @@ commands.allow = [
   "cancel_workspace_operation",
   "create_account",
   "rename_account",
+  "sync_authorization_name",
   "delete_account",
   "permanently_delete_account",
   "restore_account",
