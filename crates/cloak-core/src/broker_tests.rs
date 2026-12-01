@@ -1100,6 +1100,56 @@ fn cpa_updates_preserve_operator_disabled_state_and_never_write_rt() {
 }
 
 #[test]
+fn explicit_cpa_pause_disables_consumer_and_explicit_sync_reenables_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cpa = tempfile::tempdir().unwrap();
+    let config = BrokerConfig {
+        root: dir.path().into(),
+        cpa_auth_dir: Some(cpa.path().into()),
+        proxy_url: None,
+        token_url: TOKEN_URL.into(),
+    };
+    let store = BrokerStore::new(config, [14; 32]).unwrap();
+    store
+        .import_grant(
+            "alpha",
+            &grant_body("alpha@example.com", "acct-1", "initial", now() + 3600),
+        )
+        .unwrap();
+
+    let enabled = store.set_cpa_enabled("alpha", true).unwrap();
+    assert!(enabled.cpa_enabled);
+    let destination = cpa.path().join(format!("{}.json", enabled.email));
+    let projection: Value =
+        serde_json::from_str(&fs::read_to_string(&destination).unwrap()).unwrap();
+    assert_eq!(projection["disabled"], false);
+    assert_eq!(projection["refresh_token"], "");
+
+    let paused = store.set_cpa_enabled("alpha", false).unwrap();
+    assert!(!paused.cpa_enabled);
+    assert_eq!(paused.cpa_sync_error, None);
+    let projection: Value =
+        serde_json::from_str(&fs::read_to_string(&destination).unwrap()).unwrap();
+    assert_eq!(projection["disabled"], true);
+    assert_eq!(projection["refresh_token"], "");
+
+    // A scheduler pass must not silently reopen a Picker-paused account.
+    let still_paused = store.sync_cpa("alpha").unwrap();
+    assert!(!still_paused.cpa_enabled);
+    let projection: Value =
+        serde_json::from_str(&fs::read_to_string(&destination).unwrap()).unwrap();
+    assert_eq!(projection["disabled"], true);
+
+    let resumed = store.set_cpa_enabled("alpha", true).unwrap();
+    assert!(resumed.cpa_enabled);
+    assert_eq!(resumed.cpa_synced_generation, Some(resumed.generation));
+    let projection: Value =
+        serde_json::from_str(&fs::read_to_string(destination).unwrap()).unwrap();
+    assert_eq!(projection["disabled"], false);
+    assert_eq!(projection["refresh_token"], "");
+}
+
+#[test]
 fn cpa_sync_renames_existing_managed_hash_file_to_email_name() {
     let dir = tempfile::tempdir().unwrap();
     let cpa = tempfile::tempdir().unwrap();

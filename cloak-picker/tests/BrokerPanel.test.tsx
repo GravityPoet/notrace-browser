@@ -425,6 +425,29 @@ describe("统一授权续期窗口", () => {
     expect(document.body.textContent).toContain("已同步");
   });
 
+  it("sends an explicit disable command when pausing a synchronized CPA account", async () => {
+    let remote: BrokerMetadata = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 1, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: true, cpa_synced_generation: 1, cpa_sync_error: null, cockpit_synced_generation: null };
+    const cpaCalls: Array<Record<string, unknown> | undefined> = [];
+    const call: AuthCall = async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+      if (command === "broker_set_cpa") {
+        cpaCalls.push(args);
+        remote = { ...remote, cpa_enabled: args?.enabled === true, cpa_sync_error: null };
+        return remote as T;
+      }
+      return overview(remote) as T;
+    };
+    container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+    await act(async () => root?.render(createElement(BrokerPanel, { call })));
+    await settle();
+    const button = (label: string) => [...document.querySelectorAll("button")].find(candidate => candidate.textContent?.trim() === label);
+    expect(button("暂停 CPA 同步")).toBeTruthy();
+    await act(async () => button("暂停 CPA 同步")?.click());
+    await settle();
+    expect(cpaCalls).toEqual([{ profileId: "profile-1", enabled: false }]);
+    expect(button("同步到 CPA")).toBeTruthy();
+    expect(button("暂停 CPA 同步")).toBeUndefined();
+  });
+
   it("retries failed synchronization and only offers pause after success", async () => {
     let remote: BrokerMetadata = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 2, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: true, cpa_synced_generation: 1, cpa_sync_error: null, cockpit_synced_generation: null };
     const cpaCalls: Array<Record<string, unknown> | undefined> = [];
