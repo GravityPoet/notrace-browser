@@ -2941,12 +2941,10 @@ export default function App() {
     await refresh(restored.name, "active");
   }
 
-  const accountCountLabel = `${activeAccounts.length} 活跃 · ${trashedAccounts.length} 回收站`;
   const emptyTitle = hasAccountSearch || authorizationFilter !== "all" ? "没有匹配账号" : accountView === "trash" ? "回收站为空" : "暂无活跃账号";
   const emptyAction = hasAccountSearch || authorizationFilter !== "all" ? "清除筛选" : accountView !== "trash" ? "新建账号" : "查看活跃";
   const accountListLoading = accountsLoading && activeAccounts.length === 0 && trashedAccounts.length === 0 && !loadError;
   const proxyLabel = selected ? middleTruncate(selected.proxy_display, 48) : "";
-  const statusLabel = selected?.trashed ? "已移入回收站" : "活跃";
 
   const webStoreStatusIsCurrent = Boolean(selected && webStoreStatus?.accountName === selected.name);
   const webStoreStatusLabel = webStoreStatus
@@ -3114,13 +3112,10 @@ export default function App() {
     <main className={`shell ${draggingAccountName ? "accountDragging" : ""} ${draggingGroupLabel ? "groupDragging" : ""}`}>
       <header className="topbar">
         <div className="brand">
-          <span className="mark" />
-          <div>
-            <strong>Cloak 账号管理</strong>
-            <span>{accountCountLabel}</span>
-          </div>
+          <span className="mark" aria-hidden="true" />
+          <strong>账号工作区</strong>
         </div>
-        <div className="workspaceToolbarActions" aria-label="工作区工具">
+        <div className="workspaceToolbarActions" role="group" aria-label="工作区工具">
           <button
             className="workspaceTool"
             type="button"
@@ -3174,8 +3169,17 @@ export default function App() {
       <section className={`workspace ${resizingPane ? "resizing" : ""}`} ref={workspaceRef} style={workspaceStyle}>
         <aside className="sidebar">
           <div className="sidebarHeader">
-            <span>账号</span>
+            <div className="sidebarTitle">
+              账号
+              <span className="accountListSummary" role="status">
+                {!accountListLoading && !loadError && (hasAccountSearch || selectedGroup !== allGroupsValue || authorizationFilter !== "all") &&
+                  `筛出 ${visibleAccounts.length} / ${hasAccountSearch ? allAccounts.length : accounts.length}`}
+              </span>
+            </div>
             <div className="sidebarHeaderActions">
+              <label className="brokerSort"><ArrowDownUp aria-hidden="true" size={12} /><select aria-label="账号排序方式" value={accountSort} disabled={bulkSelectionMode} onChange={event => setAccountSort(event.target.value as BrokerAccountSort)}>
+                <option value="default">默认顺序</option><option value="recent">最近授权/续期</option><option value="expiry">凭据到期</option><option value="name">邮箱名称</option>
+              </select></label>
               <button
                 aria-pressed={bulkSelectionMode}
                 className={`sidebarSelectButton ${bulkSelectionMode ? "active" : ""}`}
@@ -3261,23 +3265,13 @@ export default function App() {
                     )}
                     {isAll ? null : <Folder className="groupIcon" size={12} />}
                     <span className="groupFilterLabel">{group.label}</span>
-                    <small>{group.count}</small>
+                    {!isAll && <small>{group.count}</small>}
                   </button>
                 </div>
               );
             })}
           </div>
 
-          <div className="sidebarListToolbar">
-            <span className="accountListSummary" role="status" aria-live="polite">
-              {accountListLoading
-                ? "正在读取账号列表…"
-                : `显示 ${visibleAccounts.length} / ${accounts.length} 个${accountView === "trash" ? "回收站" : accountView === "active" ? "活跃" : "全环境"}账号${authorizationFilter !== "all" ? ` · ${authorizationFilter === "authorized" ? "已授权" : authorizationFilter === "reauth_required" ? "需重新授权" : "未授权"}` : ""}`}
-            </span>
-            <label className="brokerSort"><ArrowDownUp size={12} /><select aria-label="账号排序方式" value={accountSort} disabled={bulkSelectionMode} onChange={event => setAccountSort(event.target.value as BrokerAccountSort)}>
-              <option value="default">默认顺序</option><option value="recent">最近授权/续期</option><option value="expiry">凭据到期</option><option value="name">邮箱名称</option>
-            </select></label>
-          </div>
           <div
             aria-labelledby={`cloak-account-${accountView}-tab`}
             className="accountList"
@@ -3435,16 +3429,12 @@ export default function App() {
                     </div>
                   ) : null}
                 </div>
-                <button className="bulkDoneButton" disabled={busy} type="button" onClick={exitBulkSelection}>
-                  完成
-                </button>
               </div>
             ) : null}
             {accountListLoading ? (
               <div className="emptyState accountLoadingState" role="status" aria-live="polite">
                 <Loader2 aria-hidden="true" className="spin" size={24} />
                 <strong>正在读取账号列表…</strong>
-                <p className="emptyStateDetail">正在读取活跃账号和回收站，请稍候。</p>
               </div>
             ) : visibleAccounts.length === 0 && loadError ? (
               // "暂无活跃账号" next to a full disk of accounts is a lie, and the
@@ -3543,7 +3533,7 @@ export default function App() {
             workbenchHeader={(authorizationAction) => (
               <>
                 <div className="workbenchAuthorizationFilters" aria-label="全环境授权筛选">
-                  <span className="workbenchFilterScope">全环境 · 含回收站</span>
+                  <span className="workbenchFilterScope" title="授权筛选覆盖所有账号，含回收站">全环境授权</span>
                   <div className="brokerFilterTabs" role="group" aria-label="授权状态筛选">
                     {([
                       ["all", "全部"], ["authorized", "已授权"], ["unauthorized", "未授权"], ["reauth_required", "需重新授权"],
@@ -3559,14 +3549,13 @@ export default function App() {
                 {!bulkSelectionMode && <>
                   <header className="workbenchAccountHeader">
                     <div className="titleBlock">
-                      <span className="eyebrow">当前账号</span>
                       <div className={`accountNameControl ${selected && copiedAccountName === selected.name ? "copied" : ""}`}>
                         <h1 className="accountNameHeading">{selected?.name ?? (hasAccountSearch ? "没有匹配账号" : "选择账号")}</h1>
                         {selected && <button className="accountNameCopy" type="button" aria-label={`复制账号 ${selected.name}`} title={copiedAccountName === selected.name ? "已复制" : "复制账号邮箱"} onClick={() => void copyAccountName(selected.name)}>
                           {copiedAccountName === selected.name ? <Check size={15} /> : <Copy size={15} />}
                         </button>}
                       </div>
-                      {selected && <p className="workbenchAccountContext">{selected.trashed ? "回收站" : "活跃"} · {accountGroupLabel(selected)} · 环境 #{selected.serial}</p>}
+                      {selected && <p className="workbenchAccountContext">{selected.trashed ? "已移入回收站" : "活跃"} · {accountGroupLabel(selected)} · 环境 #{selected.serial}</p>}
                       {launchStatusIndicator}
                       {webStoreStatusLabel && <span className="webStoreStatus">{webStoreStatusLabel}</span>}
                     </div>
@@ -3597,11 +3586,10 @@ export default function App() {
             <section className="bulkWorkspace" aria-label="批量账号工作区">
               <header className="detailHeader bulkWorkspaceHeader">
                 <div className="titleBlock">
-                  <span className="eyebrow">批量操作</span>
                   <h1>
                     {bulkSelectedAccounts.length > 0
                       ? `已选择 ${bulkSelectedAccounts.length} 个账号`
-                      : "选择要操作的账号"}
+                      : "在左侧勾选账号"}
                   </h1>
                 </div>
                 <div className="detailHeaderControl">
@@ -3678,26 +3666,15 @@ export default function App() {
                   )}
                 </div>
               </section>
-              <section className="bulkSelectedPreview" aria-label="所选账号">
+              {bulkSelectedAccounts.length > 0 && <section className="bulkSelectedPreview" aria-label="所选账号">
                 <div className="bulkSelectedPreviewHeader"><strong>所选账号</strong><span>{accountView === "trash" ? "回收站" : "活跃列表"}</span></div>
-                {bulkSelectedAccounts.length ? <ul>{visibleAccounts.filter(account => bulkSelectedNameSet.has(account.name)).map(account => <li key={account.profile_id}><span>{account.name}</span><small>{accountGroupLabel(account)}</small></li>)}</ul> : <p>在左侧勾选账号后，上方操作会应用到这些账号。</p>}
-              </section>
+                <ul>{visibleAccounts.filter(account => bulkSelectedNameSet.has(account.name)).map(account => <li key={account.profile_id}><span>{account.name}</span><small>{accountGroupLabel(account)}</small></li>)}</ul>
+              </section>}
             </section>
           ) : (
             <div id="workbench-details" role="tabpanel" aria-labelledby="workbench-account-tab" hidden={rightPaneMode !== "account"}>
             {selected ? <>
               <div className="detailScroll">
-                <div className="detailSummary" aria-label="账号摘要">
-                  <span className={`detailSummaryChip ${selected.trashed ? "warning" : "success"}`}>
-                    <ShieldCheck aria-hidden="true" size={13} />
-                    {selected.trashed ? "回收站账号" : "可启动"}
-                  </span>
-                  <span className="detailSummaryChip"><KeyRound aria-hidden="true" size={13} />{statusLabel}</span>
-                  <span className="detailSummaryChip"><Network aria-hidden="true" size={13} />{selected.has_proxy ? proxyLabel : "直连"}</span>
-                  <span className="detailSummaryChip"><Folder aria-hidden="true" size={13} />{accountGroupLabel(selected)}</span>
-                  <span className="detailSummaryHint">环境 #{selected.serial} · {selected.region ?? "未设置区域"}</span>
-                </div>
-
                 {selected.trashed ? (
                   <div className="detailInlineActions" aria-label="回收站账号操作">
                     <ActionButton danger icon={<Trash2 size={15} />} label="彻底删除" disabled={busy} onClick={event => openDialog({ kind: "permanentDelete", account: selected }, event.currentTarget)} />
@@ -3709,33 +3686,36 @@ export default function App() {
                       onClick={() => void (launchStatusIsPending && launchStatus?.target === "web-store" ? cancelLaunch(selected) : launchWebStore(selected))} />
                     <ActionButton icon={<Tag size={15} />} label="标记" onClick={event => openDialog({ kind: "mark", account: selected, value: selected.mark_note ?? "", color: normalizeMarkColor(selected.mark_color) }, event.currentTarget)} />
                     <ActionButton icon={<MessageSquareText size={15} />} label="备注" onClick={event => openDialog({ kind: "note", account: selected, value: selected.note ?? "" }, event.currentTarget)} />
-                    <ActionButton icon={<ShieldCheck size={15} />} label="检查出口" onClick={() => void diagnoseAccount(selected)} />
-                    <ActionButton
-                      icon={challengeAudit?.phase === "running" ? <Loader2 className="spin" size={15} /> : <ShieldCheck size={15} />}
-                      label={challengeAudit?.phase === "running" ? "检查挑战中" : "挑战兼容"}
-                      disabled={challengeAudit?.phase === "running" || launchStatusIsPending}
-                      onClick={() => void auditChallengeCompatibility()}
-                    />
-                    <ActionButton icon={<Network size={15} />} label="代理" onClick={(event) => openDialog({ kind: "proxy", account: selected, value: "" }, event.currentTarget)} />
-                    <ActionButton icon={<Tag size={15} />} label="区域" onClick={(event) => openDialog({ kind: "region", account: selected, value: selected.region ?? "" }, event.currentTarget)} />
                     <ActionButton icon={<Folder size={15} />} label="分组" onClick={(event) => openDialog({ kind: "group", account: selected, value: selected.group ?? "" }, event.currentTarget)} />
-                    <ActionButton icon={<Globe2 size={15} />} label={selected.locale_enabled ? "关闭语言" : "开启语言"} onClick={() => void toggleLocale(selected)} />
-                    <ActionButton icon={<Pencil size={15} />} label="重命名" onClick={(event) => openDialog({ kind: "rename", account: selected, value: selected.name }, event.currentTarget)} />
-                    <ActionButton danger icon={<Trash2 size={15} />} label="移入回收站" disabled={busy} onClick={() => void confirmDeleteAccount(selected)} />
-                    <ActionButton danger icon={<Trash2 size={15} />} label="彻底删除" disabled={busy} onClick={event => openDialog({ kind: "permanentDelete", account: selected }, event.currentTarget)} />
+                    <ActionButton icon={<Network size={15} />} label="代理" onClick={(event) => openDialog({ kind: "proxy", account: selected, value: "" }, event.currentTarget)} />
+                    <details className="accountMoreActions" key={selected.profile_id}>
+                      <summary className="textButton">更多操作<ChevronDown aria-hidden="true" size={13} /></summary>
+                      <div>
+                        <ActionButton icon={<ShieldCheck size={15} />} label="检查出口" onClick={() => void diagnoseAccount(selected)} />
+                        <ActionButton
+                          icon={challengeAudit?.phase === "running" ? <Loader2 className="spin" size={15} /> : <ShieldCheck size={15} />}
+                          label={challengeAudit?.phase === "running" ? "检查挑战中" : "挑战兼容"}
+                          disabled={challengeAudit?.phase === "running" || launchStatusIsPending}
+                          onClick={() => void auditChallengeCompatibility()}
+                        />
+                        <ActionButton icon={<Tag size={15} />} label="区域" onClick={(event) => openDialog({ kind: "region", account: selected, value: selected.region ?? "" }, event.currentTarget)} />
+                        <ActionButton icon={<Globe2 size={15} />} label={selected.locale_enabled ? "关闭语言" : "开启语言"} onClick={() => void toggleLocale(selected)} />
+                        <ActionButton icon={<Pencil size={15} />} label="重命名" onClick={(event) => openDialog({ kind: "rename", account: selected, value: selected.name }, event.currentTarget)} />
+                        <ActionButton danger icon={<Trash2 size={15} />} label="移入回收站" disabled={busy} onClick={() => void confirmDeleteAccount(selected)} />
+                        <ActionButton danger icon={<Trash2 size={15} />} label="彻底删除" disabled={busy} onClick={event => openDialog({ kind: "permanentDelete", account: selected }, event.currentTarget)} />
+                      </div>
+                    </details>
                   </div>
                 )}
 
                 <section className="inspector">
                   <InspectorGroup title="身份">
-                    <InfoRow icon={<ShieldCheck size={15} />} label="环境编号" value={`#${selected.serial}`} mono />
                     <InfoRow icon={<KeyRound size={15} />} label="指纹" value={selected.seed} mono />
                     <InfoRow label="身份 ID" value={selected.profile_id} mono />
                     <InfoRow
                       label="身份模板"
                       value={plan ? identityTemplateLabel(plan.identity) : "未解析"}
                     />
-                    <InfoRow icon={<Folder size={15} />} label="分组" value={accountGroupLabel(selected)} />
                     <InfoRow
                       icon={<MessageSquareText size={15} />}
                       label="备注"
@@ -3746,7 +3726,6 @@ export default function App() {
                     {selected.trashed ? (
                       <InfoRow icon={<Trash2 size={15} />} label="删除时间" value={formatCreatedAt(selected.deleted_at ?? 0)} />
                     ) : null}
-                    <InfoRow icon={selected.trashed ? <Trash2 size={15} /> : <ShieldCheck size={15} />} label="状态" value={statusLabel} />
                     <InfoRow copyable label="账号目录" value={selected.profile_path} mono />
                   </InspectorGroup>
 
@@ -4452,8 +4431,7 @@ function EditorDialog({
             <X size={15} />
           </button>
           <div className="manageHeader">
-            <h2 id={dialogTitleId}>管理</h2>
-            <p>集中维护首页使用的分组和常用标签。</p>
+            <h2 id={dialogTitleId}>分组与标签</h2>
           </div>
           <div className="manageTabs" role="tablist" aria-label="管理类型">
             <button
@@ -4485,8 +4463,7 @@ function EditorDialog({
             <section aria-label="分组管理" className="manageSection" id="cloak-manage-groups" role="tabpanel">
               <div className="manageSectionHeader">
                 <div>
-                  <strong>分组</strong>
-                  <span>重命名会同步更新活跃账号和回收站账号，并保留当前位置。</span>
+                  <span>重命名也会更新回收站中的账号，分组顺序不变。</span>
                 </div>
                 <button
                   className="primaryButton"
@@ -5765,8 +5742,7 @@ function ManageMarkPresets({ busy, accounts, onSelectAccount, onDeleteTag }: {
     <section aria-label="标签管理" className="manageSection" id="cloak-manage-marks" role="tabpanel">
       <div className="manageSectionHeader">
         <div>
-          <strong>标签与账号</strong>
-          <span>点击标签查看账号（含回收站）；可只删除标签，或彻底删除账号及标签。</span>
+          <span>成员含回收站账号。可只删除标签，或彻底删除账号及标签。</span>
         </div>
       </div>
       <form

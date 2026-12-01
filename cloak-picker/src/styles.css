@@ -219,7 +219,7 @@ summary:focus-visible {
 
 .sidebar {
   display: grid;
-  grid-template-rows: 44px 42px auto auto minmax(0, 1fr);
+  grid-template-rows: auto 42px auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   background: rgba(245, 245, 247, 0.74);
@@ -267,6 +267,9 @@ summary:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-height: 44px;
   min-width: 0;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
@@ -280,7 +283,10 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-left: auto;
 }
+
+.sidebarTitle { display: flex; align-items: baseline; gap: 6px; }
 
 .sidebarHeader .iconButton {
   width: 30px;
@@ -778,7 +784,7 @@ summary:focus-visible {
   z-index: 4;
   top: -6px;
   display: grid;
-  grid-template-columns: auto minmax(46px, 1fr) auto auto;
+  grid-template-columns: auto minmax(46px, 1fr) auto;
   align-items: center;
   gap: 5px;
   min-width: 0;
@@ -1634,10 +1640,9 @@ summary:focus-visible {
 .bulkSelectedPreview li > small { flex: 0 0 auto; color: var(--muted); }
 @container (max-width: 520px) { .bulkWorkspaceActions { grid-template-columns: minmax(0, 1fr); } }
 
-.sidebarListToolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.accountListSummary { color: var(--muted); font-size: 10px; line-height: 1.5; }
-.sidebarListToolbar .brokerSort { border: 0; background: transparent; min-height: 24px; padding: 0; gap: 4px; }
-.sidebarListToolbar .brokerSort select { font-size: 10px; min-width: 96px; }
+.accountListSummary { color: var(--muted); font-size: 10px; font-weight: 400; line-height: 1.5; }
+.sidebarHeaderActions .brokerSort { border: 0; background: transparent; min-height: 24px; padding: 0; gap: 4px; }
+.sidebarHeaderActions .brokerSort select { font-size: 10px; font-weight: 400; min-width: 0; }
 .rangeCount { font-size: 10px; opacity: 0.7; margin-left: 3px; }
 .accountAuthorization { justify-self: start; border-radius: 4px; padding: 2px 5px; font-size: 10px; color: var(--muted); background: rgba(0, 0, 0, 0.04); line-height: 1.3; }
 .accountAuthorization-authorized { color: #14723d; background: rgba(26, 143, 75, 0.08); }
@@ -1652,8 +1657,8 @@ summary:focus-visible {
 .accountRow.searchResult .accountRowMeta code { display: none; }
 
 @container (max-width: 570px) {
-  .workbenchAuthorizationFilters { align-items: flex-start; flex-direction: column; gap: 6px; }
-  .brokerPanelWorkbench .brokerPanelHeaderActions { width: 100%; justify-content: flex-end; }
+  .brokerPanelWorkbench .accountSearch { flex-basis: 180px; }
+  .workbenchAuthorizationFilters { gap: 4px 8px; }
   .workbenchBody .brokerStatus { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -1737,6 +1742,13 @@ summary:focus-visible {
   min-height: 30px;
   padding-inline: 9px;
 }
+
+.accountMoreActions { min-width: 0; max-width: 100%; }
+.accountMoreActions[open] { flex-basis: 100%; }
+.accountMoreActions > summary { list-style: none; }
+.accountMoreActions > summary::-webkit-details-marker { display: none; }
+.accountMoreActions[open] > summary svg, .brokerServiceButton[aria-expanded="true"] svg { transform: rotate(180deg); }
+.accountMoreActions > div { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
 
 .eyebrow {
   color: var(--accent);
@@ -3798,7 +3810,8 @@ button:disabled {
 .textButton:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
 .textButton:disabled { cursor: not-allowed; }
 .brokerConnectionRetry { color: var(--accent); }
-.brokerConnectionDetails { display: flex; align-items: center; gap: 18px; margin: -4px 0 12px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.brokerConnectionDetails { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; margin: 0 18px 8px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.brokerConnectionDetails > span:first-child { flex: 1 1 140px; }
 .brokerConnectionDetails > span { display: grid; gap: 2px; min-width: 0; }
 .brokerConnectionDetails small { color: var(--muted); font-size: 10px; }
 .brokerConnectionDetails strong { overflow: hidden; color: var(--text); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -3987,18 +4000,12 @@ button:disabled {
     overflow: auto;
   }
 
-  /* The native window can be resized down to 760px. Keep the brand and
-     destructive actions readable by giving the search its own row instead of
-     squeezing all three topbar regions into one 44px line. */
   .topbar {
     display: grid;
-    grid-template-areas:
-      "brand actions"
-      "tools tools";
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand tools actions";
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 8px 10px;
-    min-height: 78px;
   }
 
   .brand {
@@ -4008,7 +4015,6 @@ button:disabled {
   }
 
   .workspaceToolbarActions { grid-area: tools; justify-content: flex-start; }
-  .brokerPanelWorkbench .accountSearch { width: 100%; max-width: none; }
 
   .topActions {
     grid-area: actions;

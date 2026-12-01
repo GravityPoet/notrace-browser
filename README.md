@@ -140,7 +140,7 @@ After installing Picker, `packaging/install-auth-refresh.sh` installs a macOS La
 
 ## 🔐 Encrypted Workspace Backup & Recovery
 
-Open **Manage → Workspace Backup** in Cloak Picker to export or restore one `.ntrace` archive. A backup contains all active and trashed account directories plus Picker group/account ordering, collapsed and hidden groups, sidebar width, and custom mark presets. It deliberately excludes the separately installed browser engine and rebuildable browser caches, relay, and companion runtime files.
+Choose **Workspace Backup (工作区备份)** in the Picker toolbar to export or restore one `.ntrace` archive. A backup contains all active and trashed account directories plus Picker group/account ordering, collapsed and hidden groups, sidebar width, and custom mark presets. It deliberately excludes the separately installed browser engine and rebuildable browser caches, relay, and companion runtime files.
 
 - Data is streamed through independently authenticated 1 MiB AES-256-GCM frames. The key is derived with scrypt (`N=32768`, `r=8`, `p=1`); the passphrase must contain 12–1024 characters and is never written to disk.
 - The encrypted manifest records every portable path, file size, SHA-256 digest, permanent profile identity, and environment number. Import fully authenticates and hashes the archive before showing its conflict preview.

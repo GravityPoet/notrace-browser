@@ -230,10 +230,37 @@ describe("Cloak Picker dialog regressions", () => {
   });
 
   it("keeps workspace tools visible without opening the management menu", () => {
-    const toolLabels = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="工作区工具"] .workspaceTool strong'))
-      .map((label) => label.textContent?.trim());
+    const toolLabels = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="工作区工具"] button'))
+      .map((button) => button.textContent?.trim());
     expect(toolLabels).toEqual(["工作区备份", "管理分组", "管理标签"]);
-    expect(document.querySelector('[aria-label="工作区工具"]')).not.toBeNull();
+  });
+
+  it("only adds the result count when filtering and keeps the sort control available", async () => {
+    const summary = document.querySelector('.sidebarHeader [role="status"]')!;
+    expect(summary.textContent).toBe("");
+    expect(document.querySelector('#cloak-account-active-tab small')?.textContent).toBe("3");
+    expect(document.querySelector('.sidebarHeader select[aria-label="账号排序方式"]')).not.toBeNull();
+    await click(buttonWithText("antigravity", document.querySelector('.groupFilter')!));
+    expect(summary.textContent).toBe("筛出 1 / 3");
+    await click(buttonWithText("全部", document.querySelector('.groupFilter')!));
+    expect(summary.textContent).toBe("");
+  });
+
+  it("keeps frequent profile actions visible and folds other actions again on account switch", async () => {
+    const pane = document.querySelector('#workbench-details')!;
+    const more = pane.querySelector<HTMLDetailsElement>('details.accountMoreActions')!;
+    expect(more.open).toBe(false);
+    expect(buttonWithText("备注", pane).closest('details')).toBeNull();
+    expect(buttonWithText("重命名", pane).closest('details')).toBe(more);
+    await click(more.querySelector('summary')!);
+    expect(more.open).toBe(true);
+    await click(buttonWithText("重命名", more));
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector('input')?.value).toBe("demo-alpha@example.com");
+    await click(buttonWithText("取消", dialog));
+    await click(accountRow("demo-beta"));
+    expect(pane.querySelector('details')?.open).toBe(false);
+    expect(document.querySelector('.workbenchAccountHeader h1')?.textContent).toBe("demo-beta");
   });
 
   it("keeps one right-side search and symmetric views for the same selected account", async () => {
@@ -558,7 +585,7 @@ describe("Cloak Picker dialog regressions", () => {
 
     await click(buttonWithText("管理分组", document.querySelector('[aria-label="工作区工具"]')!));
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog?.textContent).toContain("集中维护首页使用的分组和常用标签");
+    expect(dialog?.querySelector("h2")?.textContent).toBe("分组与标签");
     expect(buttonWithText("分组", dialog ?? document).getAttribute("aria-selected")).toBe("true");
     expect(buttonWithText("新建分组", dialog ?? document)).toBeTruthy();
     expect(dialog?.querySelector('[aria-label="重命名分组 codex"]')).not.toBeNull();
@@ -828,6 +855,7 @@ describe("Cloak Picker dialog regressions", () => {
     await settle(280);
     expect(mockCommandCountForTest("delete_account")).toBe(1);
     expect(document.querySelector('.accountRow[data-account-name="demo-beta"]')).toBeNull();
+    await click(document.querySelector<HTMLElement>('.accountMoreActions > summary')!);
     await click(buttonWithText("移入回收站", document.querySelector('.detailInlineActions')!));
     expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
     await settle(280);

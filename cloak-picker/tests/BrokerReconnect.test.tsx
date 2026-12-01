@@ -28,30 +28,58 @@ async function render(call: AuthCall) {
 describe("续期服务自动重连", () => {
   it("keeps configured connection fields hidden until the user chooses to edit", async () => {
     const connectedOverview: BrokerOverview = { ...data, connected: true, message: null };
+    const calls: string[] = [];
     const call: AuthCall = async <T,>(command: string): Promise<T> => {
+      calls.push(command);
       if (command === "broker_overview") return connectedOverview as T;
       return null as T;
     };
     await render(call);
-    expect(document.body.textContent).toContain("续期服务已连接");
+    const service = document.querySelector<HTMLButtonElement>('.brokerServiceButton')!;
+    expect(service.textContent).toBe("续期服务已连接");
+    expect(service.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('.workbenchBody .brokerConnectionStatus')).toBeNull();
+    expect(document.querySelector('.brokerConnectionChange')).toBeNull();
     expect(document.body.textContent).not.toContain("管理密钥");
     expect(document.querySelector('[aria-label="Broker 地址"]')).toBeNull();
     expect(document.querySelector('[aria-label="Broker 管理密钥"]')).toBeNull();
-    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "更换连接")?.click());
+    await act(async () => service.click());
+    const details = document.getElementById(service.getAttribute("aria-controls")!)!;
+    const edit = [...details.querySelectorAll("button")].find(button => button.textContent === "更换连接")!;
+    await act(async () => edit.click());
     expect(document.querySelector('[aria-label="Broker 地址"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Broker 管理密钥"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Broker 管理密钥"]')?.getAttribute("placeholder")).toBe("输入新的管理密钥");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Broker 地址");
+    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "取消")!.click());
+    expect(document.querySelector('[aria-label="Broker 管理密钥"]')).toBeNull();
+    expect(service.disabled).toBe(false);
+    expect(calls).not.toContain("save_broker_connection");
   });
 
   it("opens connection details from the service status without entering edit mode", async () => {
     const connectedOverview: BrokerOverview = { ...data, connected: true, message: null };
     const call: AuthCall = async <T,>(command: string): Promise<T> => command === "broker_overview" ? connectedOverview as T : null as T;
     await render(call);
-    await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "续期服务")?.click());
+    const service = document.querySelector<HTMLButtonElement>('.brokerServiceButton')!;
+    await act(async () => service.click());
+    expect(service.getAttribute("aria-expanded")).toBe("true");
     expect(document.body.textContent).toContain("连接地址");
     expect(document.body.textContent).toContain("已安全保存 · 不回显");
     expect(document.querySelector('[aria-label="Broker 地址"]')).toBeNull();
     expect(document.querySelector('[aria-label="Broker 管理密钥"]')).toBeNull();
+    await act(async () => service.click());
+    expect(service.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('.brokerConnectionDetails')).toBeNull();
+  });
+
+  it("keeps first-time setup in view rather than claiming a saved connection", async () => {
+    await render(async <T,>(command: string) => (command === "broker_overview" ? { ...data, configured: false, endpoint: null } : null) as T);
+    expect(document.querySelector<HTMLButtonElement>('.brokerServiceButton')?.disabled).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('[aria-label="Broker 地址"]')?.value).toBe("");
+    expect(document.querySelector<HTMLInputElement>('[aria-label="Broker 管理密钥"]')?.type).toBe("password");
+    expect(document.querySelector('.brokerConnectionDetails')).toBeNull();
+    expect(document.body.textContent).not.toContain("已安全保存");
   });
 
   it("recovers every five seconds and reenables authorization without starting OAuth", async () => {

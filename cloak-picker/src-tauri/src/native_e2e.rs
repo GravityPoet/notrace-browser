@@ -572,9 +572,9 @@ const NATIVE_E2E_DRIVER: &str = r#"
     await waitFor(() => !document.querySelector('.bulkWorkspace'), '退出多选');
     checks.push('bulk-workspace-large-actions');
 
-    const visibleTools = Array.from(document.querySelectorAll('.workspaceTool strong'))
-      .map((node) => node.textContent?.trim())
-      .filter(Boolean);
+    const visibleTools = Array.from(document.querySelectorAll('.workspaceTool'))
+      .filter(button => button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().height > 0)
+      .map(button => button.textContent.trim());
     for (const label of ['工作区备份', '管理分组', '管理标签']) {
       if (!visibleTools.includes(label)) throw new Error(`首屏工具栏缺少：${label}`);
     }
@@ -627,7 +627,8 @@ const NATIVE_E2E_DRIVER: &str = r#"
     await invoke('set_mark', { name: 'native-e2e-sync-account', marked: true, note: membershipTag, color: 'blue' });
     await invoke('delete_account', { name: 'native-e2e-sync-account' });
     document.querySelector('button[aria-label="重新读取账号列表"]').click();
-    await waitFor(() => document.querySelector('.brand > div > span')?.textContent.includes('3 活跃'), '标签成员元数据刷新');
+    const activeCount = () => document.querySelector('#cloak-account-active-tab .rangeCount')?.textContent.trim();
+    await waitFor(() => activeCount() === '3', '标签成员元数据刷新');
     const openTagManagement = async () => {
       (await waitFor(() => Array.from(document.querySelectorAll('.workspaceTool')).find(button => button.textContent.includes('管理标签') && !button.disabled), '标签管理入口')).click();
       return waitFor(() => document.querySelector('[role="dialog"] [aria-label="标签管理"]'), '标签管理已打开');
@@ -679,7 +680,7 @@ const NATIVE_E2E_DRIVER: &str = r#"
     };
     await invoke('delete_account', { name: 'native-e2e-sync-account' });
     document.querySelector('button[aria-label="重新读取账号列表"]').click();
-    await waitFor(() => document.querySelector('.brand > div > span')?.textContent.includes('3 活跃'), '删除标签前恢复回收站成员');
+    await waitFor(() => activeCount() === '3', '删除标签前恢复回收站成员');
     tagsPane = await openTagManagement();
     const deleteTagButton = await waitFor(() => tagsPane.querySelector(`button[aria-label="删除标签 ${membershipTag}"]`), '删除标签入口');
     if (!deleteTagButton.closest('[data-tag-label]')?.textContent.includes('2 个账号 · 活跃 1 · 回收站 1')) throw new Error('删除标签确认范围未包含活跃与回收站账号');
@@ -723,7 +724,7 @@ const NATIVE_E2E_DRIVER: &str = r#"
     await invoke('set_mark', { name: 'native-e2e-sync-account', marked: true, note: membershipTag, color: 'blue' });
     await invoke('delete_account', { name: 'native-e2e-sync-account' });
     document.querySelector('button[aria-label="重新读取账号列表"]').click();
-    await waitFor(() => document.querySelector('.brand > div > span')?.textContent.includes('3 活跃'), '永久删除标签前恢复混合位置');
+    await waitFor(() => activeCount() === '3', '永久删除标签前恢复混合位置');
     tagsPane = await openTagManagement();
     tagsPane.querySelector('button[aria-label="删除标签 ' + membershipTag + '"]').click();
     let firstPermanentTagPrompt = await waitFor(() => document.querySelector('[role="alertdialog"]'), '账号及标签删除入口');

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDownUp, CalendarDays, ChevronDown, Clock3, Download, FileJson, Hourglass, KeyRound, Link2, Loader2, RefreshCw, RotateCcw, Search, UploadCloud, X } from "lucide-react";
 import { authProgressLabels, type ActiveAuth, type AuthCall, type AuthLoginPhase, type AuthStatus } from "./AuthPanel";
 
@@ -168,6 +168,8 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
   const [adminKey, setAdminKey] = useState("");
   const [editing, setEditing] = useState(false);
   const [connectionDetailsOpen, setConnectionDetailsOpen] = useState(false);
+  const connectionDetailsId = useId();
+  const connectionTrigger = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState("");
   const [cpaAction, setCpaAction] = useState<{ profileId: string; enabled: boolean; pending: boolean } | null>(null);
   const [identityResetTarget, setIdentityResetTarget] = useState<string | null>(null);
@@ -692,7 +694,6 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
         <ChevronDown size={compact ? 15 : 14} aria-hidden="true" />
       </button>
       {authorizationMenuTarget === row.profile_id && <div id={`authorization-menu-${row.profile_id}`} className="contextMenu authorizationMenu" role="menu" aria-label="更多授权操作" onClick={event => event.stopPropagation()}>
-        <div className="contextMenuTitle">低频操作</div>
         <button
           className="contextMenuItem"
           type="button"
@@ -712,6 +713,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     return <>{authorization}{switchAuthorization}</>;
   }
   const headerAuthorization = headerRow ? authorizationAction(headerRow, true) : selectedAccount ? <button className="authorizationButton" type="button" disabled title="正在读取当前账号授权状态"><KeyRound size={16} />授权</button> : null;
+  const serviceLabel = !overview ? "连接中" : !overview.configured ? "未配置续期服务" : brokerConnected ? "续期服务已连接" : "续期服务暂不可用";
   const importAccount = importPreview?.accounts[importAccountIndex];
   const importEmail = importAccount?.email?.toLocaleLowerCase() ?? "";
   const importTargets = (overview?.accounts ?? []).filter(row => Boolean(importEmail) && (
@@ -726,43 +728,55 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     : importTargets.length > 1 ? "多个 NoTrace 环境使用此邮箱，请先整理账号绑定后再导入。" : "";
   return <section className={`brokerPanel ${workbench ? "brokerPanelWorkbench" : embedded ? "brokerPanelEmbedded" : ""}`} aria-label={workbench ? "账号工作区" : "统一授权续期"}>
     <div className={`brokerPanelHeader ${embedded ? "brokerPanelHeaderEmbedded" : ""}`}>
-      {workbench ? searchControls : <div>{embedded ? null : <><span className="eyebrow">授权管理中心</span><h2 id="cloak-editor-dialog-title">统一授权续期</h2><p>查看谁负责刷新，以及各端是否收到最新凭据。</p></>}</div>}
+      {workbench ? searchControls : <div>{!embedded && <h2 id="cloak-editor-dialog-title">统一授权续期</h2>}</div>}
       <div className="brokerPanelHeaderActions">
         <button className="secondaryButton" type="button" disabled={disabled} onClick={event => { jsonTriggerRef.current = event.currentTarget; void run("import-json", importJson); }}><UploadCloud size={14} />{workbench ? "导入 JSON" : "导入/转换 JSON"}</button>
         <button className={workbench ? "iconButton" : "secondaryButton"} aria-label="读取授权状态" title="读取授权状态" type="button" disabled={disabled || readingConnection} onClick={() => void read().catch(() => {})}><RefreshCw size={14} />{!workbench && "读取状态"}</button>
-        {workbench && <button className={`brokerServiceButton ${brokerConnected ? "connected" : "disconnected"}`} type="button" aria-expanded={connectionDetailsOpen || editing} disabled={disabled} onClick={() => setConnectionDetailsOpen(current => !current)}><span className="brokerAuthDot" aria-hidden="true" />{!overview ? "连接中" : brokerConnected ? "续期服务" : overview.configured ? "正在重连" : "未配置续期服务"}</button>}
+        {workbench && <button ref={connectionTrigger} className={`brokerServiceButton ${brokerConnected ? "connected" : "disconnected"}`} type="button"
+          title={overview?.configured ? "查看连接详情" : serviceLabel} aria-controls={connectionDetailsOpen ? connectionDetailsId : undefined}
+          aria-expanded={connectionDetailsOpen} disabled={disabled || !overview?.configured || editing}
+          onClick={() => setConnectionDetailsOpen(current => !current)}>
+          <span className="brokerAuthDot" aria-hidden="true" />{serviceLabel}{overview?.configured && <ChevronDown size={12} aria-hidden="true" />}
+        </button>}
       </div>
     </div>
+    {workbench && connectionDetailsOpen && !editing && overview?.configured && <section id={connectionDetailsId} className="brokerConnectionDetails" aria-label="续期服务连接详情">
+      <span><small>连接地址</small><strong title={overview.endpoint ?? undefined}>{overview.endpoint ?? "未配置"}</strong></span>
+      <span><small>管理密钥</small><strong>已安全保存 · 不回显</strong></span>
+      <button className="textButton brokerConnectionChange" type="button" disabled={disabled} onClick={openConnectionEditor}>更换连接</button>
+    </section>}
     {workbench && (typeof workbenchHeader === "function" ? workbenchHeader(headerAuthorization) : workbenchHeader)}
     <div className={workbench ? "workbenchBody" : "brokerPanelBody"}>
-    {!overview ? null : overview.configured && !editing ? <div className={`brokerConnectionStatus ${overview.connected ? "connected" : "disconnected"}`} role="status" aria-live="polite">
-      <div className="brokerConnectionStatusCopy">
+    {overview?.configured && !editing && (!workbench || !brokerConnected) && <div className={`brokerConnectionStatus ${brokerConnected ? "connected" : "disconnected"}`}>
+      <div className="brokerConnectionStatusCopy" role="status">
         <span className="brokerConnectionStatusDot" aria-hidden="true" />
         <div>
-          <strong>{overview.connected ? "续期服务已连接" : "续期服务暂不可用"}</strong>
-          <span>{overview.connected ? "授权、刷新和同步操作可用" : "正在自动重连；已保存的连接配置会继续使用"}</span>
+          <strong>{workbench ? "正在自动重连" : serviceLabel}</strong>
+          {!brokerConnected && <span>{workbench ? "已保存的连接配置会继续使用" : "正在自动重连；已保存的连接配置会继续使用"}</span>}
         </div>
       </div>
       <div className="brokerConnectionStatusActions">
         {!overview.connected && <button className="textButton brokerConnectionRetry" type="button" disabled={disabled || readingConnection} onClick={() => void reconnect()}>{readingConnection ? <><Loader2 size={13} className="spin" />连接中…</> : "重新连接"}</button>}
-        <button className="textButton brokerConnectionChange" type="button" onClick={openConnectionEditor} disabled={disabled}>更换连接</button>
+        {!workbench && <button ref={connectionTrigger} className="textButton brokerConnectionChange" type="button" onClick={openConnectionEditor} disabled={disabled}>更换连接</button>}
       </div>
-    </div> : <div className="brokerConnection">
+    </div>}
+    {overview && (!overview.configured || editing) && <div className="brokerConnection">
       <div className="brokerConnectionIntro">
         <strong>{overview.configured ? "更换续期服务" : "连接统一续期服务"}</strong>
-        <span>{overview.configured ? "已保存的管理密钥不会回显；如只需恢复连接，请取消编辑并点击“重新连接”。" : "首次连接后，地址和管理密钥会安全保存在本机。"}</span>
+        <span>{overview.configured ? "请输入新的管理密钥；原密钥不会回显。" : "首次连接后，地址和管理密钥会安全保存在本机。"}</span>
       </div>
-      <input aria-label="Broker 地址" placeholder="续期服务地址" value={endpoint} onChange={event => { endpointDirty.current = true; setEndpoint(event.target.value); }} disabled={disabled} />
+      <input autoFocus={editing} aria-label="Broker 地址" placeholder="续期服务地址" value={endpoint} onChange={event => { endpointDirty.current = true; setEndpoint(event.target.value); }} disabled={disabled} />
       <input aria-label="Broker 管理密钥" type="password" autoComplete="off" placeholder={overview.configured ? "输入新的管理密钥" : "管理密钥"} value={adminKey} onChange={event => setAdminKey(event.target.value)} disabled={disabled} />
       <div className="brokerConnectionActions">
         <button className="primaryButton" type="button" disabled={!endpoint || !adminKey || disabled} onClick={() => void run("connect", connect)}>{busy === "connect" ? <Loader2 className="spin" size={14} /> : <Link2 size={14} />}连接</button>
-        {overview.configured && <button className="secondaryButton" type="button" disabled={disabled} onClick={() => { endpointDirty.current = false; setEndpoint(overviewRef.current?.endpoint ?? endpoint); setAdminKey(""); setEditing(false); }}>取消</button>}
+        {overview.configured && <button className="secondaryButton" type="button" disabled={disabled} onClick={() => {
+          endpointDirty.current = false;
+          setEndpoint(overviewRef.current?.endpoint ?? endpoint);
+          setAdminKey("");
+          setEditing(false);
+          window.requestAnimationFrame(() => connectionTrigger.current?.focus());
+        }}>取消</button>}
       </div>
-    </div>}
-    {connectionDetailsOpen && !editing && overview && <div className="brokerConnectionDetails" role="status">
-      <span><small>连接地址</small><strong>{overview.endpoint ?? "未配置"}</strong></span>
-      <span><small>管理密钥</small><strong>已安全保存 · 不回显</strong></span>
-      <button className="textButton brokerConnectionChange" type="button" disabled={disabled} onClick={openConnectionEditor}>更换连接</button>
     </div>}
     {connectionError && <p className="inspectorHint" role={overview ? "status" : "alert"}>{connectionError}</p>}
     {overview?.message && <p className="inspectorHint">{overview.message}</p>}
