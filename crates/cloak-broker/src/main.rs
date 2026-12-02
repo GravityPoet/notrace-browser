@@ -233,8 +233,7 @@ fn route(
                     .get("enabled")
                     .and_then(Value::as_bool)
                     .ok_or(BrokerError::Config)?;
-                store.set_cpa_enabled(&key, enabled)?;
-                store.sync_cpa(&key)?
+                store.set_cpa_enabled(&key, enabled)?
             }
             ("POST", "reset") => {
                 return serde_json::to_value(store.reset_identity(&key)?)
@@ -253,8 +252,12 @@ fn route(
             .decode_utf8()
             .map_err(|_| BrokerError::Config)?;
         if method == "GET" && parts[3] == "credential" {
-            return serde_json::to_value(store.access_credential(&key)?)
-                .map_err(|_| BrokerError::Storage);
+            let projection = if parts[0] == "cpa" {
+                store.cpa_access_credential(&key)?
+            } else {
+                store.access_credential(&key)?
+            };
+            return serde_json::to_value(projection).map_err(|_| BrokerError::Storage);
         }
         if method == "POST" && parts[0] == "cockpit" && parts[3] == "ack" {
             let value: Value = serde_json::from_slice(body).map_err(|_| BrokerError::Config)?;

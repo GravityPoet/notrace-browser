@@ -130,8 +130,8 @@ GET /v1/consumers/cockpit/accounts/<account>/credential
 ```
 
 These projections intentionally contain an empty `refresh_token` and identify
-`refresh_owner: notrace_broker`. A consumer must never receive the Broker's
-master refresh token.
+`refresh_owner: notrace_broker`. An explicit CPA pause also closes the CPA
+credential read for this account, without affecting Cockpit or Broker renewal.
 
 The Picker also provides JSON exchange for a Broker-owned account. It can
 write files in Cockpit Tools, official `auth.json`, CPA, and Sub2API-compatible
@@ -257,8 +257,9 @@ before it can consume these projections safely; the Broker does not modify
 Cockpit's account database automatically.
 
 Each new authorization, including a file import, pauses that account's CPA synchronization in
-the same locked write that saves the grant. The previous CPA file remains in
-place until the user clicks "同步到 CPA". A successful sync enables automatic
+the same locked write that saves the grant. Unlike clicking **暂停 CPA 同步**,
+reauthorization alone leaves an existing CPA file untouched pending explicit
+sync; it also preserves an existing explicit pause. A successful sync enables automatic
 projection of later renewals. Failed or pending synchronization offers an
 explicit retry instead of showing a pause button solely because the switch
 is enabled. An idempotent retry of the same handoff preserves its current
@@ -266,16 +267,16 @@ settings, and normal OAuth renewals preserve the enabled sync policy.
 
 The Picker's explicit CPA switch is a two-boundary state change, not only a
 Broker scheduler preference. Clicking **暂停 CPA 同步** sets `cpa_enabled=false`
-and removes the managed access-only CPA projection from the CPA directory. This
-prevents CPA from rediscovering a disabled object and silently restoring its
-automatic refresh frequency; the encrypted Broker grant remains available for
-an explicit later sync. Clicking **同步到 CPA** is the explicit inverse: it
+and removes the managed access-only credential from CPA's active directory. A
+private `.notrace-recovery/<key-hash>.paused` file retains the last removed
+copy; it is not an active JSON credential. The encrypted Broker grant remains
+available for an explicit later sync. Clicking **同步到 CPA** is the inverse: it
 recreates the current access-only projection with an empty `refresh_token` and
 then enables automatic Broker projection. The Broker keeps a marker for an
 explicit pause so its scheduler removes a recreated managed file again rather
 than re-enabling it. Ordinary token renewals preserve an operator-owned CPA
-file and do not silently overwrite it. The Picker reports success only after
-the Broker has completed the consumer-file mutation.
+file and do not silently overwrite it. Picker reports removal only when the
+Broker confirms `cpa_projection_removed`; old servers may only disable the file.
 
 When a local environment must move to a different OAuth identity, Picker always
 offers the **切换授权账号** action for an already-authorized environment; it does
@@ -284,10 +285,12 @@ not require a failed OAuth attempt to reveal the action. The action calls
 archives the encrypted grant and matching access-only CPA projections under
 private recovery directories, then the desktop moves its local grant and
 policy into its protected recovery directory. The browser profile, immutable
-profile ID, proxy, notes and display name remain available for the new login.
+profile ID, proxy and notes remain available for the new login. After success,
+a display name that matched the old authorized email follows the new email if
+available; a custom name and the profile's storage directory stay unchanged.
 The reset refuses a matching CPA file that still contains a `refresh_token`,
-because that file belongs to an external refresh authority and requires an
-explicit operator migration.
+including nested CPA token shapes, because that file belongs to an external
+refresh authority and requires an explicit operator migration.
 
 OAuth identity comparison uses the provider `account_id` as the primary stable
 identity and falls back to email only when one side does not provide an account

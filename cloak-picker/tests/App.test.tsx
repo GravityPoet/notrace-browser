@@ -972,7 +972,9 @@ describe("Cloak Picker dialog regressions", () => {
     await settle(240);
 
     const row = accountRow("replacement@example.com");
-    expect(row.querySelector(".accountStorageName")?.textContent).toBe("环境：demo-alpha@example.com");
+    expect(row.dataset.accountName).toBe("demo-alpha@example.com");
+    expect(row.textContent).toContain("replacement@example.com");
+    expect(row.textContent).not.toContain("环境：demo-alpha@example.com");
     await click(row);
     expect(document.querySelector(".workbenchAccountHeader h1")?.textContent).toBe("replacement@example.com");
 
@@ -983,6 +985,35 @@ describe("Cloak Picker dialog regressions", () => {
     });
     await click(document.querySelector<HTMLButtonElement>(".accountNameCopy")!);
     expect(writeText).toHaveBeenCalledWith("replacement@example.com");
+    await inputText(document.querySelector<HTMLInputElement>('input[aria-label="搜索账号"]')!, "replacement@");
+    expect(document.querySelectorAll(".accountRow")).toHaveLength(1);
+    expect(accountRow("replacement@example.com").dataset.accountName).toBe("demo-alpha@example.com");
+    failNextMockCommandForAccountForTest("launch_account", "demo-alpha@example.com");
+    await click(buttonWithText("启动"));
+    await settle(180);
+    expect(document.body.textContent).toContain("mock launch_account failed for demo-alpha@example.com");
+  });
+
+  it("finishes a second authorization switch without taking back the current selection", async () => {
+    const [first, second] = readMockAccountsForTest();
+    const oldEmail = "previous@example.com";
+    setMockAuthorizedNameForTest(first.name, oldEmail);
+    setMockBrokerAccountsForTest([{ key: first.profile_id, email: oldEmail, account_id: "previous", plan_type: "plus", generation: 1,
+      expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null,
+      cpa_enabled: false, cpa_synced_generation: null, cpa_sync_error: null, cockpit_synced_generation: null }]);
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="重新读取账号列表"]')!);
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="读取授权状态"]')!);
+    await settle(220);
+    await click(accountRow(oldEmail));
+    await click(buttonWithText("授权与续期"));
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="更多授权操作"]')!);
+    await click(buttonWithText("切换授权账号"));
+    await click(buttonWithText("确认清理并重新授权"));
+    await click(accountRow(second.name));
+    await act(async () => { await vi.waitFor(() => expect(mockCommandCountForTest("sync_authorization_name")).toBe(1), { timeout: 2000 }); });
+    await settle(200);
+    expect(accountRow(first.name).dataset.accountName).toBe(first.name);
+    expect(document.querySelector(".accountNameHeading")?.textContent).toBe(second.name);
   });
 
   it("ellipsizes path rows without truncating the copied path", async () => {

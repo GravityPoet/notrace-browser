@@ -171,13 +171,43 @@ fn reset_identity_refuses_cpa_refresh_authority() {
         .any(|item| item.email == "old_identity"));
 }
 
+// A single TCP read is not an HTTP request: consume the complete form/JSON body
+// before replying, otherwise closing with unread data can reset the connection.
+fn read_fixture_request(stream: &mut std::net::TcpStream) -> (String, Vec<u8>) {
+    use std::io::{BufRead, BufReader};
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let path = line.split_whitespace().nth(1).unwrap().to_owned();
+    let mut length = 0;
+    loop {
+        line.clear();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "incomplete fixture headers"
+        );
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse::<usize>().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    (path, body)
+}
+
 /// Local-only HTTP boundary for the desktop import path. Uses the real
 /// encrypted BrokerStore; no OpenAI endpoint or production credential is used.
 fn desktop_import_server(
     store: BrokerStore,
     requests: usize,
 ) -> (String, thread::JoinHandle<Vec<String>>) {
-    use std::io::{BufRead, BufReader};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -197,27 +227,7 @@ fn desktop_import_server(
             // accepted connection blocking before using BufReader; the read
             // timeout below still bounds a fixture that stops sending data.
             stream.set_nonblocking(false).unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut reader = BufReader::new(&mut stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let path = line.split_whitespace().nth(1).unwrap().to_owned();
-            let mut length = 0;
-            loop {
-                line.clear();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse::<usize>().unwrap();
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            drop(reader);
+            let (path, body) = read_fixture_request(&mut stream);
             let value = if path.ends_with("/grant") {
                 let key = path
                     .strip_prefix("/v1/admin/accounts/")
@@ -981,8 +991,8 @@ fn automatic_renewal_is_counted_once_and_failed_or_skipped_requests_are_not() {
     let provider = thread::spawn(move || {
         for status in [200, 503] {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 2048];
-            let _ = stream.read(&mut request);
+            let (_, form) = read_fixture_request(&mut stream);
+            assert!(!form.is_empty());
             let body = if status == 200 {
                 json!({"access_token":jwt(json!({
                     "exp":now() + 7200,
@@ -1022,10 +1032,10 @@ fn automatic_renewal_is_counted_once_and_failed_or_skipped_requests_are_not() {
     assert_eq!(automatic.refresh_count, 1);
     assert_eq!(automatic.automatic_refresh_count, 1);
     assert_eq!(store.refresh(key, false).unwrap().refresh_count, 1);
-    assert!(matches!(
-        store.refresh(key, true),
-        Err(BrokerError::ServiceUnavailable)
-    ));
+    assert_eq!(
+        store.refresh(key, true).unwrap_err(),
+        BrokerError::ServiceUnavailable
+    );
     provider.join().unwrap();
     let reopened = BrokerStore::new(config, [8; 32]).unwrap();
     let metadata = reopened.list().unwrap().pop().unwrap();
@@ -1132,7 +1142,21 @@ fn explicit_cpa_pause_removes_consumer_and_explicit_sync_recreates_it() {
     let paused = store.set_cpa_enabled("alpha", false).unwrap();
     assert!(!paused.cpa_enabled);
     assert_eq!(paused.cpa_sync_error, None);
+    assert_eq!(paused.cpa_projection_removed, Some(true));
     assert!(!destination.exists());
+    let archived = cpa
+        .path()
+        .join(".notrace-recovery")
+        .join(format!("{}.paused", hash_key("alpha")));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&archived).unwrap()).unwrap(),
+        projection
+    );
+    assert!(store.access_credential("alpha").is_ok());
+    assert!(matches!(
+        store.cpa_access_credential("alpha"),
+        Err(BrokerError::AccountMissing)
+    ));
 
     // A scheduler pass must not silently reopen a Picker-paused account.
     let still_paused = store.sync_cpa("alpha").unwrap();
@@ -1153,8 +1177,10 @@ fn explicit_cpa_pause_removes_consumer_and_explicit_sync_recreates_it() {
         .to_string(),
     )
     .unwrap();
-    store.sync_cpa("alpha").unwrap();
+    let restarted = BrokerStore::new(store.config.clone(), [14; 32]).unwrap();
+    restarted.run_cycle().unwrap();
     assert!(!destination.exists());
+    assert_eq!(archived.parent().unwrap().read_dir().unwrap().count(), 1);
 
     let resumed = store.set_cpa_enabled("alpha", true).unwrap();
     assert!(resumed.cpa_enabled);
@@ -1163,6 +1189,33 @@ fn explicit_cpa_pause_removes_consumer_and_explicit_sync_recreates_it() {
         serde_json::from_str(&fs::read_to_string(destination).unwrap()).unwrap();
     assert_eq!(projection["disabled"], false);
     assert_eq!(projection["refresh_token"], "");
+    assert!(store.cpa_access_credential("alpha").is_ok());
+}
+
+#[test]
+fn pause_preserves_external_refresh_credentials_and_does_not_resume_on_error() {
+    let (_root, mut store) = store();
+    let fixture = tempfile::tempdir().unwrap();
+    store.config.cpa_auth_dir = Some(fixture.path().into());
+    store
+        .import_grant(
+            "first",
+            &grant_body("first@example.com", "first-id", "fixture", now() + 3600),
+        )
+        .unwrap();
+    let enabled = store.set_cpa_enabled("first", true).unwrap();
+    let path = fixture.path().join(format!("{}.json", enabled.email));
+    let mut foreign: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    foreign["tokens"] = json!({ "refresh_token": "external-fixture" });
+    let bytes = foreign.to_string();
+    fs::write(&path, &bytes).unwrap();
+    let pause = store.set_cpa_enabled("first", false).unwrap();
+    assert!(!pause.cpa_enabled);
+    assert_eq!(pause.cpa_sync_error, Some(BrokerError::ConsumerConflict));
+    assert_eq!(pause.cpa_projection_removed, Some(false));
+    store.run_cycle().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+    assert!(!fixture.path().join(".notrace-recovery").exists());
 }
 
 #[test]

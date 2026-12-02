@@ -1,4 +1,4 @@
-import { BrokerPanel, authorizationState, type BrokerAccountFilter, type BrokerAccountSort, type BrokerAuthorizationState, type BrokerMetadata, type BrokerOverview } from "./BrokerPanel";
+import { BrokerPanel, accountDisplayName, authorizationState, type AuthorizationLabel, type BrokerAccountFilter, type BrokerAccountSort, type BrokerAuthorizationState, type BrokerMetadata, type BrokerOverview } from "./BrokerPanel";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   ArchiveRestore,
@@ -73,10 +73,6 @@ type Account = {
   proxy_display: string;
   has_proxy: boolean;
 };
-
-function accountDisplayName(account: Pick<Account, "name" | "authorized_name">) {
-  return account.authorized_name ?? account.name;
-}
 
 type LaunchPlan = {
   account: string;
@@ -369,8 +365,8 @@ export function setMockCloseSeatsForTest(seats: ForceCloseResult["seats"]) {
 
 export function setMockBrokerAccountsForTest(records: BrokerMetadata[]) {
   mockBrokerAccounts.clear();
-  mockAuthorizedNames.clear();
-  records.forEach(record => mockBrokerAccounts.set(record.email, record));
+  const accounts = mockAccounts();
+  records.forEach(record => mockBrokerAccounts.set(accounts.find(account => account.profile_id === record.key)?.name ?? record.email, record));
 }
 
 export function resetMockCommandsForTest() {
@@ -712,7 +708,7 @@ export default function App() {
     const visible = hasAccountSearch ? accountSearchMatches : browsedAccounts.filter(matchesAuthorization);
     if (accountSort === "default") return visible;
     return [...visible].sort((left, right) => {
-      if (accountSort === "name") return left.name.localeCompare(right.name, "zh-CN");
+      if (accountSort === "name") return accountDisplayName(left).localeCompare(accountDisplayName(right), "zh-CN");
       const a = brokerRows.get(left.profile_id);
       const b = brokerRows.get(right.profile_id);
       const difference = accountSort === "recent"
@@ -953,9 +949,12 @@ export default function App() {
     if (account) setSelectedName(account.name);
   }
 
-  async function handleAuthorizationNameSynced(storageName: string) {
-    await refresh(storageName, accountView);
-    setSelectedName(storageName);
+  function handleAuthorizationNameSynced(synced: AuthorizationLabel) {
+    // Only the label changed. Do not restore the view or selection from the start of OAuth.
+    const update = (rows: Account[]) => rows.map(account => account.profile_id === synced.profile_id && account.name === synced.name
+      ? { ...account, authorized_name: synced.authorized_name } : account);
+    setActiveAccounts(update);
+    setTrashedAccounts(update);
   }
 
   function selectManagedTagAccount(account: Account) {
@@ -1444,7 +1443,7 @@ export default function App() {
     }
 
     if (dialog.kind === "rename") {
-      if (!value || value === dialog.account.name) {
+      if (!value || value === accountDisplayName(dialog.account)) {
         setDialog(null);
         return;
       }
@@ -2006,7 +2005,7 @@ export default function App() {
 
   function renameAccountFromContextMenu(account: Account, trigger: HTMLElement) {
     setAccountContextMenu(null);
-    openDialog({ kind: "rename", account, value: account.name }, trigger);
+    openDialog({ kind: "rename", account, value: accountDisplayName(account) }, trigger);
   }
 
   function markAccountFromContextMenu(account: Account, trigger: HTMLElement) {
@@ -3002,7 +3001,7 @@ export default function App() {
     <button
       className={`launchButton ${selectedBrowserLaunchPending ? "launchButton-cancel" : ""}`}
       disabled={busy || brokerBusy || forceCloseBusy || planLoading || runtimeLaunchBlocked || (launchStatusIsPending && launchStatus?.target !== "chatgpt")}
-      title={runtimeLaunchBlocked ? plan?.runtime.message : selected.trashed ? `临时启动 ${selected.name}，保持回收站状态` : `启动 ${selected.name}`}
+      title={runtimeLaunchBlocked ? plan?.runtime.message : selected.trashed ? `临时启动 ${accountDisplayName(selected)}，保持回收站状态` : `启动 ${accountDisplayName(selected)}`}
       onClick={() => void (selectedBrowserLaunchPending ? cancelLaunch(selected) : launchAccount(selected))}
     >
       {selectedBrowserLaunchPending ? <X size={16} /> : <Play size={16} />}
@@ -3568,8 +3567,8 @@ export default function App() {
                   <header className="workbenchAccountHeader">
                     <div className="titleBlock">
                       <div className={`accountNameControl ${selected && copiedAccountName === selected.name ? "copied" : ""}`}>
-                        <h1 className="accountNameHeading">{selected ? selected.authorized_name ?? selected.name : (hasAccountSearch ? "没有匹配账号" : "选择账号")}</h1>
-                        {selected && <button className="accountNameCopy" type="button" aria-label={`复制账号 ${selected.authorized_name ?? selected.name}`} title={copiedAccountName === selected.name ? "已复制" : "复制账号邮箱"} onClick={() => void copyAccountName(selected.name, selected.authorized_name ?? selected.name)}>
+                        <h1 className="accountNameHeading">{selected ? accountDisplayName(selected) : (hasAccountSearch ? "没有匹配账号" : "选择账号")}</h1>
+                        {selected && <button className="accountNameCopy" type="button" aria-label={`复制账号 ${accountDisplayName(selected)}`} title={copiedAccountName === selected.name ? "已复制" : "复制账号邮箱"} onClick={() => void copyAccountName(selected.name, accountDisplayName(selected))}>
                           {copiedAccountName === selected.name ? <Check size={15} /> : <Copy size={15} />}
                         </button>}
                       </div>
@@ -3718,7 +3717,7 @@ export default function App() {
                         />
                         <ActionButton icon={<Tag size={15} />} label="区域" onClick={(event) => openDialog({ kind: "region", account: selected, value: selected.region ?? "" }, event.currentTarget)} />
                         <ActionButton icon={<Globe2 size={15} />} label={selected.locale_enabled ? "关闭语言" : "开启语言"} onClick={() => void toggleLocale(selected)} />
-                        <ActionButton icon={<Pencil size={15} />} label="重命名" onClick={(event) => openDialog({ kind: "rename", account: selected, value: selected.name }, event.currentTarget)} />
+                        <ActionButton icon={<Pencil size={15} />} label="重命名" onClick={(event) => openDialog({ kind: "rename", account: selected, value: accountDisplayName(selected) }, event.currentTarget)} />
                         <ActionButton danger icon={<Trash2 size={15} />} label="移入回收站" disabled={busy} onClick={() => void confirmDeleteAccount(selected)} />
                         <ActionButton danger icon={<Trash2 size={15} />} label="彻底删除" disabled={busy} onClick={event => openDialog({ kind: "permanentDelete", account: selected }, event.currentTarget)} />
                       </div>
@@ -4215,13 +4214,13 @@ function AccountGroupSection({
                 <button
                   aria-current={isLocated ? "true" : undefined}
                   aria-keyshortcuts={!selectionMode && !searching && !chronological && !account.trashed ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
-                  aria-label={selectionMode ? `${isBulkSelected ? "取消选择" : "选择"}账号 ${account.name}` : undefined}
+                  aria-label={selectionMode ? `${isBulkSelected ? "取消选择" : "选择"}账号 ${accountDisplayName(account)}` : undefined}
                   aria-pressed={selectionMode ? isBulkSelected : undefined}
                   className={`accountRow ${searching ? "searchResult" : ""} ${chronological ? "chronological" : ""} ${account.name === selectedName ? "selected" : ""} ${isBulkSelected ? "bulkSelected" : ""} ${selectionMode ? "selectionMode" : ""} ${isLocated ? "searchLocated" : ""} ${account.name === pressedAccountName ? "dragPressed" : ""} ${account.name === draggingAccountName ? "dragOrigin" : ""}`}
                   data-account-group={searching ? undefined : accountGroupLabel(account)}
                   data-account-name={account.name}
                   hidden={!searching && account.name === draggingAccountName}
-                  title={`${account.name}${selectionMode ? isBulkSelected ? "｜已选择" : "｜点击选择" : ""}${isLocated ? "｜当前搜索匹配" : ""}${account.marked ? `｜已标记${account.mark_note ? `：${account.mark_note}` : ""}` : ""}${account.note ? `｜备注：${account.note.replace(/\s+/g, " ")}` : ""}${selectionMode || searching || chronological || account.trashed ? "" : "｜拖动左侧手柄排序或移动分组；⌥↑ / ⌥↓ 微调"}`}
+                  title={`${accountDisplayName(account)}${selectionMode ? isBulkSelected ? "｜已选择" : "｜点击选择" : ""}${isLocated ? "｜当前搜索匹配" : ""}${account.marked ? `｜已标记${account.mark_note ? `：${account.mark_note}` : ""}` : ""}${account.note ? `｜备注：${account.note.replace(/\s+/g, " ")}` : ""}${selectionMode || searching || chronological || account.trashed ? "" : "｜拖动左侧手柄排序或移动分组；⌥↑ / ⌥↓ 微调"}`}
                   onClick={() => onSelectAccount(account.name)}
                   onContextMenu={selectionMode ? (event) => event.preventDefault() : (event) => onOpenAccountContextMenu(event, account)}
                   onDoubleClick={selectionMode ? undefined : (event) => {
@@ -4253,7 +4252,6 @@ function AccountGroupSection({
                         </span>
                       )}
                       <strong title={accountDisplayName(account)}>{accountDisplayName(account)}</strong>
-                      {account.authorized_name && account.authorized_name !== account.name ? <small className="accountStorageName" title={`环境目录：${account.name}`}>环境：{account.name}</small> : null}
                       {account.note ? (
                         <span className="accountNoteIndicator" title={account.note} aria-label={`备注：${account.note}`}>
                           <MessageSquareText aria-hidden="true" size={13} />
@@ -4576,8 +4574,8 @@ function EditorDialog({
           <button className="modalClose" type="button" aria-label="关闭" onClick={onClose}>
             <X size={15} />
           </button>
-          <h2 id={dialogTitleId} title={`删除「${dialog.account.name}」？`}>
-            删除「<span className="dialogAccountName">{middleTruncate(dialog.account.name, 28)}</span>」？
+          <h2 id={dialogTitleId} title={`删除「${accountDisplayName(dialog.account)}」？`}>
+            删除「<span className="dialogAccountName">{middleTruncate(accountDisplayName(dialog.account), 28)}</span>」？
           </h2>
           <p>账号会移入回收站，可恢复；账号目录、登录数据和缓存会保留，不会立即释放磁盘。</p>
           {error ? <p className="modalError">{error}</p> : null}
@@ -4610,8 +4608,8 @@ function EditorDialog({
           <button className="modalClose" type="button" aria-label="关闭" onClick={onClose}>
             <X size={15} />
           </button>
-          <h2 id={dialogTitleId} title={`彻底删除「${dialog.account.name}」？`}>
-            彻底删除「<span className="dialogAccountName">{middleTruncate(dialog.account.name, 28)}</span>」？
+          <h2 id={dialogTitleId} title={`彻底删除「${accountDisplayName(dialog.account)}」？`}>
+            彻底删除「<span className="dialogAccountName">{middleTruncate(accountDisplayName(dialog.account), 28)}</span>」？
           </h2>
           <p>将永久删除该账号目录、登录数据和缓存。此操作不可恢复。</p>
           {error ? <p className="modalError">{error}</p> : null}
@@ -6124,8 +6122,8 @@ function dialogConfig(
         description: "新分组会追加到当前分组顺序末尾，之后可直接拖动调整位置。",
       };
     case "rename": {
-      const accountName = middleTruncate(dialog.account.name, 28);
-      return { title: `重命名「${accountName}」`, label: "新名称", placeholder: dialog.account.name, action: "保存" };
+      const accountName = accountDisplayName(dialog.account);
+      return { title: `重命名「${middleTruncate(accountName, 28)}」`, label: "新名称", placeholder: accountName, action: "保存" };
     }
     case "renameGroup": {
       const groupLabel = middleTruncate(dialog.groupLabel, 28);
@@ -6386,7 +6384,7 @@ function accountSearchValues(account: Account, scope: AccountSearchScope): strin
 }
 
 function accountSearchRank(account: Account, normalizedSearch: string, scope: AccountSearchScope): number | null {
-  const name = normalizeAccountSearch(account.name);
+  const name = normalizeAccountSearch(accountDisplayName(account));
   const values = accountSearchValues(account, scope).map(normalizeAccountSearch);
   if ((scope === "all" || scope === "account") && name === normalizedSearch) return 0;
   if (values.some((value) => value === normalizedSearch)) return scope === "account" ? 0 : 1;

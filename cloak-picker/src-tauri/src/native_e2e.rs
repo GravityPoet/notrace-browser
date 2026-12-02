@@ -306,11 +306,11 @@ const NATIVE_E2E_DRIVER: &str = r#"
         && !syncErrorAlert();
     }, '重试成功后开启自动同步');
     checks.push('cpa-sync-pending-retry-success');
-    const pause = syncButton('暂停 CPA 同步');
+    const pause = await waitFor(() => { const b = syncButton('暂停 CPA 同步'); return b && !b.disabled && b; }, '暂停 CPA 入口可用');
     pause.click();
-    await waitFor(() => syncButton('同步到 CPA') && pane.textContent.includes('已暂停并移出 CPA'), '暂停 CPA 后移除托管对象');
+    const resume = await waitFor(() => { const b = syncButton('同步到 CPA'); return b && !b.disabled && pane.textContent.includes('已暂停 CPA 自动同步，托管对象已移除') && b; }, '暂停后收到移除回执');
     checks.push('cpa-pause-removes-managed-object');
-    syncButton('同步到 CPA').click();
+    resume.click();
     await waitFor(() => syncButton('暂停 CPA 同步'), '显式同步重新创建 CPA 对象');
     checks.push('cpa-explicit-sync-recreates-object');
     const cockpitButton = await waitFor(() => {

@@ -127,6 +127,9 @@ pub struct BrokerMetadata {
     pub cpa_sync_error: Option<BrokerError>,
     #[serde(default)]
     pub cpa_sync_suspended: bool,
+    /// Last confirmed removal from CPA's configured directory, not merely an opt-out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpa_projection_removed: Option<bool>,
     pub cockpit_synced_generation: Option<u64>,
     #[serde(default)]
     pub quota_reset_pending: bool,
@@ -241,6 +244,8 @@ struct Grant {
     #[serde(default)]
     cpa_disabled_by_broker: bool,
     #[serde(default)]
+    cpa_projection_removed: bool,
+    #[serde(default)]
     cockpit_synced_generation: Option<u64>,
     #[serde(default)]
     quota_reset: Option<QuotaResetAttempt>,
@@ -285,6 +290,9 @@ impl Grant {
                 self.cpa_sync_error
             },
             cpa_sync_suspended: self.cpa_sync_suspended,
+            cpa_projection_removed: self
+                .cpa_disabled_by_broker
+                .then_some(self.cpa_projection_removed),
             cockpit_synced_generation: self.cockpit_synced_generation,
             quota_reset_pending: self
                 .quota_reset
@@ -377,6 +385,8 @@ impl BrokerStore {
             // is committed under the grant lock, before a scheduler can see it.
             incoming.cpa_enabled = false;
             incoming.cpa_synced_generation = current.cpa_synced_generation;
+            incoming.cpa_disabled_by_broker = current.cpa_disabled_by_broker;
+            incoming.cpa_projection_removed = current.cpa_projection_removed;
             incoming.cockpit_synced_generation = current.cockpit_synced_generation;
             incoming.quota_reset = current.quota_reset;
         }
@@ -525,6 +535,13 @@ impl BrokerStore {
             if candidate.generation < current.generation {
                 return Err(BrokerError::RecoveryRequired);
             }
+            // This journal owns token rotation, not the user's subsequent CPA pause.
+            if current.cpa_disabled_by_broker {
+                candidate.cpa_enabled = false;
+                candidate.cpa_disabled_by_broker = true;
+                candidate.cpa_projection_removed = current.cpa_projection_removed;
+                candidate.cpa_sync_error = current.cpa_sync_error;
+            }
             candidate.in_flight = false;
             self.save(&path, &candidate)?;
             fs::remove_file(&pending).map_err(|_| BrokerError::Storage)?;
@@ -602,7 +619,16 @@ impl BrokerStore {
         }
     }
     pub fn access_credential(&self, key: &str) -> BrokerResult<AccessCredential> {
+        self.consumer_projection(key, false)
+    }
+    pub fn cpa_access_credential(&self, key: &str) -> BrokerResult<AccessCredential> {
+        self.consumer_projection(key, true)
+    }
+    fn consumer_projection(&self, key: &str, for_cpa: bool) -> BrokerResult<AccessCredential> {
         let value = self.load(&self.path(key)?)?;
+        if for_cpa && (value.cpa_disabled_by_broker || value.cpa_sync_suspended) {
+            return Err(BrokerError::AccountMissing);
+        }
         if value.expires_at <= crate::current_epoch_secs() {
             return Err(BrokerError::ReauthRequired);
         }
@@ -728,51 +754,70 @@ impl BrokerStore {
         let path = self.path(key)?;
         let _guard = acquire_lock(&path.with_extension("lock"))?;
         let mut current = self.load(&path)?;
-        if enabled
-            && (current.in_flight
-                || matches!(
-                    current.error,
-                    Some(BrokerError::ReauthRequired | BrokerError::RecoveryRequired)
-                ))
+        if !enabled {
+            // Persist the user's stop before touching CPA: a crash, storage error or
+            // conflicting manual file must not let a later renewal recreate the entry.
+            if current.cpa_enabled || !current.cpa_disabled_by_broker {
+                current.cpa_enabled = false;
+                current.cpa_disabled_by_broker = true;
+                current.cpa_sync_suspended = false;
+                current.cpa_projection_removed = false;
+                current.cpa_sync_error = None;
+                self.save(&path, &current)?;
+            }
+            return self.reconcile_paused_cpa(&path, &mut current);
+        }
+        if current.in_flight
+            || matches!(
+                current.error,
+                Some(BrokerError::ReauthRequired | BrokerError::RecoveryRequired)
+            )
         {
             // A terminal OAuth lineage is deliberately inert. Re-enabling CPA
             // must not resurrect a deleted/stale account; only a fresh grant
             // imported through explicit reauthorization may re-enable it.
             return Err(current.error.unwrap_or(BrokerError::RecoveryRequired));
         }
-        if enabled && self.config.cpa_auth_dir.is_none() {
+        if self.config.cpa_auth_dir.is_none() {
             return Err(BrokerError::Config);
         }
-        current.cpa_enabled = enabled;
-        current.cpa_sync_suspended = false;
-        current.cpa_sync_error = None;
-        // A Picker action is authoritative for the CPA consumer file. Keep a
-        // durable marker until the matching explicit resume has recreated the
-        // projection; ordinary scheduled token projection must not recreate a
-        // paused account.
-        current.cpa_disabled_by_broker = !enabled;
-        if enabled {
-            current.cpa_synced_generation = None;
+        if current.expires_at <= crate::current_epoch_secs() {
+            return Err(BrokerError::ReauthRequired);
         }
-        self.apply_cpa_projection(key, &mut current)?;
+        current.cpa_enabled = true;
+        current.cpa_projection_removed = false;
+        self.apply_cpa_projection(&mut current)?;
         self.save(&path, &current)?;
         Ok(current.metadata())
+    }
+
+    fn reconcile_paused_cpa(&self, path: &Path, grant: &mut Grant) -> BrokerResult<BrokerMetadata> {
+        let previous = (grant.cpa_sync_error, grant.cpa_projection_removed);
+        grant.cpa_sync_error = self.apply_cpa_projection(grant).err();
+        if grant.cpa_sync_error.is_some() {
+            grant.cpa_projection_removed = false;
+        }
+        if previous != (grant.cpa_sync_error, grant.cpa_projection_removed) {
+            self.save(path, grant)?;
+        }
+        Ok(grant.metadata())
     }
 
     /// Apply an explicit Picker CPA state change to the consumer file before
     /// returning success. `cpa_enabled` alone only controls Broker's scheduler;
     /// the consumer also needs its managed object removed or recreated.
-    fn apply_cpa_projection(&self, key: &str, grant: &mut Grant) -> BrokerResult<()> {
+    fn apply_cpa_projection(&self, grant: &mut Grant) -> BrokerResult<()> {
         let Some(directory) = self.config.cpa_auth_dir.as_ref() else {
             // A local Broker without a configured CPA consumer has no file to
             // disable. Enabling is already rejected by set_cpa_enabled above.
+            grant.cpa_projection_removed = false;
             return Ok(());
         };
         reject_link(directory)?;
         if !directory.is_dir() {
             return Err(BrokerError::Storage);
         }
-        let (destination, existing, legacy) = cpa_destination(directory, key, grant)?;
+        let (destination, existing, legacy) = cpa_destination(directory, &grant.key, grant)?;
 
         if !grant.cpa_enabled {
             // An explicit Picker pause removes the managed CPA object instead
@@ -780,11 +825,19 @@ impl BrokerStore {
             // grant remains encrypted in Broker, and an explicit later sync
             // recreates the access-only projection from that grant.
             let managed_path = legacy.as_deref().unwrap_or(&destination);
-            if existing.is_some() && managed_path.exists() {
+            if existing.is_some() {
                 reject_link(managed_path)?;
-                fs::remove_file(managed_path).map_err(|_| BrokerError::Storage)?;
+                // Keep one recoverable copy under a non-JSON filename, outside
+                // CPA's active inventory. Never move an unmanaged or refresh-capable file.
+                let recovery = directory.join(".notrace-recovery");
+                ensure_dir(&recovery)?;
+                let archived = recovery.join(format!("{}.paused", hash_key(&grant.key)));
+                reject_link(&archived)?;
+                fs::rename(managed_path, archived).map_err(|_| BrokerError::Storage)?;
+                crate::sync_directory(&recovery).map_err(|_| BrokerError::Storage)?;
                 crate::sync_directory(directory).map_err(|_| BrokerError::Storage)?;
             }
+            grant.cpa_projection_removed = true;
             return Ok(());
         }
 
@@ -818,6 +871,9 @@ impl BrokerStore {
         let path = self.path(key)?;
         let _guard = acquire_lock(&path.with_extension("lock"))?;
         let mut grant = self.load(&path)?;
+        if !grant.cpa_enabled && grant.cpa_disabled_by_broker {
+            return self.reconcile_paused_cpa(&path, &mut grant);
+        }
         if grant.in_flight
             || matches!(
                 grant.error,
@@ -833,18 +889,6 @@ impl BrokerStore {
             return Ok(grant.metadata());
         }
         if !grant.cpa_enabled || grant.cpa_sync_suspended {
-            if !grant.cpa_enabled && grant.cpa_disabled_by_broker {
-                // Reassert an explicit Picker pause if an operator or another
-                // process recreates the managed CPA file.
-                let previous_error = grant.cpa_sync_error;
-                match self.apply_cpa_projection(key, &mut grant) {
-                    Ok(()) => grant.cpa_sync_error = None,
-                    Err(error) => grant.cpa_sync_error = Some(error),
-                }
-                if previous_error != grant.cpa_sync_error {
-                    self.save(&path, &grant)?;
-                }
-            }
             return Ok(grant.metadata());
         }
         let previous_sync = (grant.cpa_synced_generation, grant.cpa_sync_error);
@@ -947,9 +991,8 @@ impl BrokerStore {
                     continue;
                 }
             };
-            if (current.cpa_enabled || current.cpa_disabled_by_broker)
-                && current.error.is_none()
-                && !current.in_flight
+            if current.cpa_disabled_by_broker
+                || (current.cpa_enabled && current.error.is_none() && !current.in_flight)
             {
                 match self.sync_cpa(&current.key) {
                     Err(error @ (BrokerError::Storage | BrokerError::InputTooLarge)) => {
@@ -1115,11 +1158,7 @@ fn cpa_destination(
             == Some("notrace_broker")
             && value.get("notrace_key").and_then(Value::as_str) == Some(key);
         if is_managed {
-            if value
-                .get("refresh_token")
-                .and_then(Value::as_str)
-                .is_some_and(|v| !v.is_empty())
-            {
+            if cpa_has_refresh_token(&value) {
                 return Err(BrokerError::ConsumerConflict);
             }
             if managed.is_some() {
@@ -1180,11 +1219,13 @@ fn cpa_identity_matches(value: &Value, grant: &Grant) -> bool {
 }
 
 fn cpa_has_refresh_token(value: &Value) -> bool {
-    let tokens = value.get("tokens").unwrap_or(value);
-    tokens
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .is_some_and(|token| !token.is_empty())
+    [
+        value.get("refresh_token"),
+        value.pointer("/tokens/refresh_token"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|token| !token.is_null() && token.as_str() != Some(""))
 }
 
 fn random_suffix() -> String {
@@ -1359,6 +1400,7 @@ fn parse_grant(key: &str, body: &str) -> BrokerResult<Grant> {
         cpa_sync_error: None,
         cpa_sync_suspended: false,
         cpa_disabled_by_broker: false,
+        cpa_projection_removed: false,
         cockpit_synced_generation: None,
         quota_reset: None,
     })

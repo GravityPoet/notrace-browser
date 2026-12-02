@@ -516,6 +516,7 @@ fn detached_identity_can_bind_a_different_email_after_reset() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn authorization_name_sync_stores_alias_without_moving_browser_profile() {
     let f = Fixture::new();
@@ -529,6 +530,15 @@ fn authorization_name_sync_stores_alias_without_moving_browser_profile() {
     let profile_id = crate::read_account(&f.config, &f.name).unwrap().profile_id;
     let original_path = f.config.profile_dir(&f.name);
     let original_inode = std::fs::metadata(&original_path).unwrap().ino();
+    // Hold the same --user-data-dir as Chromium without using a real browser.
+    // The child exits on EOF, including when a failed assertion drops the pipe.
+    let mut holder = std::process::Command::new("/bin/sh")
+        .args(["-c", "read -r unused || :", "fixture"])
+        .arg(format!("--user-data-dir={}", original_path.display()))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(crate::account_is_running(&f.config, &f.name).unwrap());
 
     let synced = crate::sync_authorization_name(
         &f.config,
@@ -549,6 +559,63 @@ fn authorization_name_sync_stores_alias_without_moving_browser_profile() {
         original_inode
     );
     assert!(!f.config.profile_dir("replacement@example.com").exists());
+    let next = "second@example.com";
+    fixture_auth(&f.home, next, now() + 864000, "second");
+    crate::sync_authorization_name(
+        &f.config,
+        &f.name,
+        &profile_id,
+        "replacement@example.com",
+        next,
+    )
+    .unwrap();
+    let reloaded = crate::list_accounts(&f.config).unwrap().pop().unwrap();
+    assert_eq!(reloaded.authorized_name.as_deref(), Some(next));
+    assert_eq!(reloaded.profile_id, profile_id);
+    assert_eq!(reloaded.profile_path, original_path);
+    drop(holder.stdin.take());
+    assert!(holder.wait().unwrap().success());
+    let renamed = crate::rename_account(&f.config, &f.name, &f.name).unwrap();
+    assert!(renamed.authorized_name.is_none());
+    assert_eq!(renamed.profile_id, profile_id);
+    assert!(crate::sync_authorization_name(
+        &f.config,
+        &f.name,
+        &profile_id,
+        "replacement@example.com",
+        next
+    )
+    .is_err());
+}
+
+#[test]
+fn authorization_label_rejects_conflicts_unconfirmed_email_and_stale_profile() {
+    let f = Fixture::new();
+    let original = crate::read_account(&f.config, &f.name).unwrap();
+    let email = "next@example.com";
+    let sync = |key: &str| crate::sync_authorization_name(&f.config, &f.name, key, &f.name, email);
+    f.seed(now() + 864000);
+    assert!(sync(&original.profile_id).is_err());
+    fixture_auth(&f.home, email, now() + 864000, "changed");
+    assert!(sync("stale-profile").is_err());
+    let other = crate::create_account(&f.config, email).unwrap();
+    crate::set_account_trashed(&f.config, email, true).unwrap();
+    assert!(matches!(
+        sync(&original.profile_id),
+        Err(crate::CloakError::AccountExists(_))
+    ));
+    assert!(crate::read_account(&f.config, &f.name)
+        .unwrap()
+        .authorized_name
+        .is_none());
+    assert_eq!(
+        crate::read_account(&f.config, email).unwrap().profile_id,
+        other.profile_id
+    );
+    assert_eq!(
+        auth_status(&f.config, &f.name).unwrap().email.as_deref(),
+        Some(email)
+    );
 }
 
 #[test]

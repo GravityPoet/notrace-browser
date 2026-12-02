@@ -150,6 +150,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.endswith("/cpa") and settings.get("enabled") is False:
             Handler.metadata["cpa_enabled"] = False
+            Handler.metadata["cpa_projection_removed"] = True
             Handler.metadata["cpa_sync_error"] = None
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -161,6 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         Handler.attempts += 1
         Handler.metadata["cpa_enabled"] = True
+        Handler.metadata["cpa_projection_removed"] = False
         Handler.metadata["cpa_sync_error"] = "storage" if Handler.attempts == 1 else None
         if Handler.attempts > 1:
             Handler.metadata["cpa_synced_generation"] = Handler.metadata["generation"]
@@ -279,6 +281,8 @@ node -e '
     "renewal-search-authorize-seat-error",
     "renewal-header-active-and-trash-launch",
     "cpa-sync-pending-retry-success",
+    "cpa-pause-removes-managed-object",
+    "cpa-explicit-sync-recreates-object",
     "native-cockpit-import-layout-and-order",
     "native-quota-weekly-only-progress",
     "native-quota-semantic-colors",

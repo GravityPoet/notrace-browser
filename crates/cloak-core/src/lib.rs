@@ -945,7 +945,7 @@ pub fn rename_account(config: &CloakConfig, old_name: &str, new_name: &str) -> R
     if !old_path.exists() {
         return Err(CloakError::AccountMissing(old_name.to_string()));
     }
-    if new_path.exists() {
+    if old_name != new_name && new_path.exists() {
         return Err(CloakError::AccountExists(new_name.to_string()));
     }
     secure_account_dir(&old_path)?;
@@ -956,12 +956,20 @@ pub fn rename_account(config: &CloakConfig, old_name: &str, new_name: &str) -> R
     profile_metadata::ensure_profile_metadata(config, old_name, &old_path, &seed)?;
     let guard = profile_metadata::metadata_lock(config)?;
     let mut metadata = profile_metadata::require_profile_owner(&old_path)?;
-    // An explicit directory rename is a user-authored display choice. Do not
-    // let an older automatically synchronized OAuth label override it.
-    metadata.authorized_name = None;
+    let had_alias = metadata.authorized_name.take().is_some();
+    if old_name == new_name {
+        if !had_alias {
+            return Err(CloakError::AccountExists(new_name.to_string()));
+        }
+        profile_metadata::replace_profile_metadata_all(&old_path, &metadata)?;
+        drop(guard);
+        return read_account(config, new_name);
+    }
     write_secret_atomic(&old_path.join(".cloak-seed"), &seed)?;
     fs::rename(&old_path, &new_path)?;
-    profile_metadata::replace_profile_metadata_all(&new_path, &metadata)?;
+    if had_alias {
+        profile_metadata::replace_profile_metadata_all(&new_path, &metadata)?;
+    }
     sync_directory(&config.account_base)?;
     secure_account_dir(&new_path)?;
     drop(guard);

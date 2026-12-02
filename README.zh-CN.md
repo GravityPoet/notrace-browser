@@ -118,7 +118,9 @@ cloak auth authority <账号> notrace    # 外部应用停止刷新后，切回 
 cloak auth refresh-all                 # 只检查到期窗口，不做无条件轮换
 ```
 
-账号环境名称与 OAuth 授权身份是两层信息。重命名“雨欣”这类本地环境只会改显示名称，环境编号和现有授权绑定会保留。已授权环境会一直显示 **切换授权账号**，不需要先授权失败一次。点击后确认，系统会归档本机/Broker 授权和 CPA access-only 投影，再打开新的 OAuth 授权页；如果普通重新授权时选中了不同账号，也会提示进入这个切换流程。浏览器环境、代理、备注和本地名称都会保留。CPA 中仍含 `refresh_token` 的外部凭据不会被自动覆盖，界面会要求先处理该外部刷新者。邮箱变化但 `account_id` 未变化时，按同一授权身份处理，不要求清理旧授权。点击 **暂停 CPA 同步** 会从 CPA 删除 NoTrace 托管的 access-only 对象；只有再次点击 **同步到 CPA** 才会重新创建并恢复自动同步。
+已授权环境可直接选择 **切换授权账号**。确认后会归档旧的本机/Broker 授权和 CPA 的只读使用副本，再打开 OAuth 页面。授权成功后，如果环境名原本是旧授权邮箱，且新邮箱没有被其他环境占用，标题、侧栏和复制按钮会使用新邮箱。自定义名称、浏览器目录、环境编号、代理和备注不变。
+
+普通重新授权如果选了不同账号，会提示显式切换，而不会覆盖旧授权；仅邮箱变化但 `account_id` 相同时，仍按同一身份处理。CPA 中带有 `refresh_token` 的外部凭据不会被覆盖。配合新版 Broker，**暂停 CPA 同步** 会把此环境的托管凭据移出 CPA，保留 Broker 授权；只有再次点击 **同步到 CPA** 才会重新创建并恢复同步。
 
 安装 Picker 后，可运行 `packaging/install-auth-refresh.sh` 安装 macOS LaunchAgent。它在登录时和每 24 小时调用一次 App 内已签名的“授权续期后台任务”，但只有到期窗口内的 NoTrace 授权才会实际刷新；重新签名/安装 Picker 时会自动重载既有任务，避免 launchd 缓存旧 CDHash 而报 `OS_REASON_CODESIGNING`。`packaging/uninstall-auth-refresh.sh` 可移除该任务。NoTrace 不会直接修改 Cockpit 的 SQLite、Keychain 或 sidecar 凭据，也不会把刷新成功误报成 CPA/Cockpit 已完成导入。
 

@@ -348,32 +348,35 @@ describe("统一授权续期窗口", () => {
     data.accounts[0].name = "old@example.com";
     data.accounts[0].local = { ...local, message: "授权账号与所选账号不匹配，原有凭证保持不变", state: "reauth_required" };
     const calls: string[] = [];
-    const synced: string[] = [];
-    const call: AuthCall = async function call<T>(command: string): Promise<T> {
+    const synced = vi.fn();
+    const call: AuthCall = async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
       calls.push(command);
-      if (command === "broker_overview") return { ...data, accounts: [{ ...data.accounts[0], authorized_name: remote.email, remote }] } as T;
+      if (command === "broker_overview") return { ...data, accounts: [{ ...data.accounts[0], remote }] } as T;
       if (command === "broker_reset_identity") return { key: "profile-1", old_email: "old@example.com", archived: true, cpa_archived_files: 1 } as T;
       if (command === "broker_push_account") {
         remote = { ...remote, email: "new@example.com", account_id: "acct-new", generation: 1, cpa_enabled: false, cpa_synced_generation: null };
         return remote as T;
       }
-      if (command === "sync_authorization_name") return { ...data.accounts[0], name: "old@example.com", authorized_name: "new@example.com" } as T;
+      if (command === "sync_authorization_name") {
+        expect(args).toEqual({ name: "old@example.com", profileId: "profile-1", previousEmail: "old@example.com", email: "new@example.com" });
+        return { name: "old@example.com", profile_id: "profile-1", authorized_name: "new@example.com" } as T;
+      }
       if (command === "active_account_auth") return null as T;
       return null as T;
     };
     container = document.createElement("div"); document.body.append(container); root = createRoot(container);
-    await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1", onAuthorizationNameSynced: name => { synced.push(name); } })));
+    await act(async () => root?.render(createElement(BrokerPanel, { call, selectedProfileId: "profile-1", onAuthorizationNameSynced: synced })));
     await settle();
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="更多授权操作"]')?.click());
     await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "切换授权账号")?.click());
-    expect(document.body.textContent).toContain("保留浏览器环境、账号名称、代理和备注");
+    expect(document.body.textContent).toContain("自定义名称不变");
     await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "确认清理并重新授权")?.click());
     await settle();
     expect(calls).toContain("broker_reset_identity");
     expect(calls).toContain("login_account_auth");
     expect(calls).toContain("broker_push_account");
     expect(calls).toContain("sync_authorization_name");
-    expect(synced).toEqual(["old@example.com"]);
+    expect(synced).toHaveBeenCalledWith({ profile_id: "profile-1", name: "old@example.com", authorized_name: "new@example.com" });
   });
 
   it("keeps a custom environment name when switching its OAuth identity", async () => {
@@ -454,13 +457,13 @@ describe("统一授权续期窗口", () => {
     expect(document.body.textContent).toContain("已同步");
   });
 
-  it("sends an explicit disable command when pausing a synchronized CPA account", async () => {
+  it.each([true, undefined])("reports only what the Broker confirms after a CPA pause (removal receipt: %s)", async removed => {
     let remote: BrokerMetadata = { key: "profile-1", email: "demo@example.com", account_id: "acct-1", plan_type: "plus", expires_at: 1_900_000_000, last_refresh_at: 1_899_000_000, generation: 1, next_refresh_at: 1_899_900_000, next_retry_at: null, error: null, cpa_enabled: true, cpa_synced_generation: 1, cpa_sync_error: null, cockpit_synced_generation: null };
     const cpaCalls: Array<Record<string, unknown> | undefined> = [];
     const call: AuthCall = async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
       if (command === "broker_set_cpa") {
         cpaCalls.push(args);
-        remote = { ...remote, cpa_enabled: args?.enabled === true, cpa_sync_error: null };
+        remote = { ...remote, cpa_enabled: args?.enabled === true, cpa_sync_error: null, cpa_projection_removed: removed };
         return remote as T;
       }
       return overview(remote) as T;
@@ -475,7 +478,8 @@ describe("统一授权续期窗口", () => {
     expect(cpaCalls).toEqual([{ profileId: "profile-1", enabled: false }]);
     expect(button("同步到 CPA")).toBeTruthy();
     expect(button("暂停 CPA 同步")).toBeUndefined();
-    expect(document.body.textContent).toContain("已暂停并移出 CPA");
+    expect(document.body.textContent).toContain(removed ? "托管对象已移除" : "服务端未确认从 CPA 移除");
+    expect(document.body.textContent?.includes("已暂停并移出 CPA")).toBe(Boolean(removed));
   });
 
   it("retries failed synchronization and only offers pause after success", async () => {
