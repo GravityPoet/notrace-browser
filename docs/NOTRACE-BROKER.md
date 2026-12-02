@@ -278,6 +278,15 @@ than re-enabling it. Ordinary token renewals preserve an operator-owned CPA
 file and do not silently overwrite it. Picker reports removal only when the
 Broker confirms `cpa_projection_removed`; old servers may only disable the file.
 
+For a live CPA v8, set `NOTRACE_BROKER_CPA_MANAGEMENT_KEY_FILE` to a private
+file containing only its management key (a systemd `LoadCredential` file is
+suitable). The Broker uses the loopback management API on `127.0.0.1:8317`,
+without proxies or redirects: it preserves the verified access-only file,
+deletes that single filename via CPA, then checks both disk and CPA's filtered
+inventory before reporting removal. A filesystem rename alone can leave an
+active memory-only entry after rapid toggles. Without management access the
+Broker can stop its own sync but does not attest removal from CPA's runtime.
+
 When a local environment must move to a different OAuth identity, Picker always
 offers the **切换授权账号** action for an already-authorized environment; it does
 not require a failed OAuth attempt to reveal the action. The action calls

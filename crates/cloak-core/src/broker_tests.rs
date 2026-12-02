@@ -1142,7 +1142,8 @@ fn explicit_cpa_pause_removes_consumer_and_explicit_sync_recreates_it() {
     let paused = store.set_cpa_enabled("alpha", false).unwrap();
     assert!(!paused.cpa_enabled);
     assert_eq!(paused.cpa_sync_error, None);
-    assert_eq!(paused.cpa_projection_removed, Some(true));
+    // This filesystem-only store has no live CPA management endpoint to attest absence.
+    assert_eq!(paused.cpa_projection_removed, Some(false));
     assert!(!destination.exists());
     let archived = cpa
         .path()
@@ -1216,6 +1217,100 @@ fn pause_preserves_external_refresh_credentials_and_does_not_resume_on_error() {
     store.run_cycle().unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
     assert!(!fixture.path().join(".notrace-recovery").exists());
+}
+
+#[test]
+fn managed_pause_requires_single_file_delete_and_absent_cpa_inventory() {
+    let (_root, mut store) = store();
+    let cpa = tempfile::tempdir().unwrap();
+    store.config.cpa_auth_dir = Some(cpa.path().into());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    store.cpa_management = Some(
+        CpaManagement::new(
+            &format!(
+                "http://{}/v0/management/auth-files",
+                listener.local_addr().unwrap()
+            ),
+            "fixture",
+        )
+        .unwrap(),
+    );
+    store
+        .import_grant(
+            "fixture",
+            &grant_body(
+                "sample+paused@example.com",
+                "fixture",
+                "synthetic",
+                now() + 3600,
+            ),
+        )
+        .unwrap();
+    let enabled = store.set_cpa_enabled("fixture", true).unwrap();
+    let target = cpa.path().join(format!("{}.json", enabled.email));
+    let recovery = cpa
+        .path()
+        .join(".notrace-recovery")
+        .join(format!("{}.paused", hash_key("fixture")));
+    let expected_path = target.clone();
+    let provider = thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        for (expected_method, body) in [
+            ("DELETE", r#"{"status":"ok"}"#),
+            ("GET", r#"{"files":[{"source":"memory"}]}"#),
+            ("GET", r#"{"files":[]}"#),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), format!("{expected_method} /v0/management/auth-files?name=sample%2Bpaused%40example.com.json HTTP/1.1"));
+            let mut authorized = false;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                authorized |= line
+                    .trim()
+                    .eq_ignore_ascii_case("Authorization: Bearer fixture");
+            }
+            assert!(authorized);
+            if expected_method == "DELETE" {
+                assert_eq!(
+                    fs::read(&expected_path).unwrap(),
+                    fs::read(&recovery).unwrap()
+                );
+                // The simulated CPA consumes that file, not the whole directory.
+                fs::rename(
+                    &expected_path,
+                    expected_path.with_extension("fixture-consumed"),
+                )
+                .unwrap();
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let unconfirmed = store.set_cpa_enabled("fixture", false).unwrap();
+    assert_eq!(unconfirmed.cpa_projection_removed, Some(false));
+    assert_eq!(
+        unconfirmed.cpa_sync_error,
+        Some(BrokerError::ConsumerConflict)
+    );
+    let confirmed = store.sync_cpa("fixture").unwrap();
+    assert_eq!(confirmed.cpa_projection_removed, Some(true));
+    assert_eq!(confirmed.cpa_sync_error, None);
+    assert!(!confirmed.cpa_enabled && !target.exists());
+    provider.join().unwrap();
 }
 
 #[test]

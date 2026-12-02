@@ -1,5 +1,6 @@
 //! One headless refresh authority per OAuth grant. All secrets are encrypted;
 //! metadata and access-only projections are the only outputs.
+mod cpa_management;
 use aes_gcm::{
     aead::{array::Array, Aead, KeyInit, Payload},
     Aes256Gcm,
@@ -8,6 +9,7 @@ use base64::{
     engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
     Engine,
 };
+use cpa_management::CpaManagement;
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use rand::RngCore;
 use reqwest::blocking::Client;
@@ -98,6 +100,7 @@ impl BrokerConfig {
 pub struct BrokerStore {
     config: BrokerConfig,
     key: Zeroizing<[u8; 32]>,
+    cpa_management: Option<CpaManagement>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -338,7 +341,10 @@ impl BrokerStore {
         let config = BrokerConfig::from_env()?;
         let raw =
             Zeroizing::new(std::env::var("NOTRACE_BROKER_KEY").map_err(|_| BrokerError::Config)?);
-        Self::new(config, parse_key(&raw)?)
+        let management = CpaManagement::from_env()?;
+        let mut store = Self::new(config, parse_key(&raw)?)?;
+        store.cpa_management = management;
+        Ok(store)
     }
     pub fn new(config: BrokerConfig, key: [u8; 32]) -> BrokerResult<Self> {
         ensure_dir(&config.root)?;
@@ -346,6 +352,7 @@ impl BrokerStore {
         Ok(Self {
             config,
             key: Zeroizing::new(key),
+            cpa_management: None,
         })
     }
     pub fn list(&self) -> BrokerResult<Vec<BrokerMetadata>> {
@@ -825,7 +832,7 @@ impl BrokerStore {
             // grant remains encrypted in Broker, and an explicit later sync
             // recreates the access-only projection from that grant.
             let managed_path = legacy.as_deref().unwrap_or(&destination);
-            if existing.is_some() {
+            if let Some(ref owned) = existing {
                 reject_link(managed_path)?;
                 // Keep one recoverable copy under a non-JSON filename, outside
                 // CPA's active inventory. Never move an unmanaged or refresh-capable file.
@@ -833,11 +840,39 @@ impl BrokerStore {
                 ensure_dir(&recovery)?;
                 let archived = recovery.join(format!("{}.paused", hash_key(&grant.key)));
                 reject_link(&archived)?;
-                fs::rename(managed_path, archived).map_err(|_| BrokerError::Storage)?;
+                if let Some(management) = &self.cpa_management {
+                    // CPA v8 can debounce consecutive watcher removals, leaving an
+                    // active in-memory credential even after an atomic rename. Its
+                    // single-file DELETE unregisters the runtime and removes the file.
+                    crate::write_secret_atomic(&archived, &owned.to_string())
+                        .map_err(|_| BrokerError::Storage)?;
+                    let current: Value =
+                        serde_json::from_slice(&read_bounded(managed_path, MAX_BYTES)?)
+                            .map_err(|_| BrokerError::ConsumerConflict)?;
+                    if &current != owned {
+                        return Err(BrokerError::ConsumerConflict);
+                    }
+                    management.remove(managed_path)?;
+                } else {
+                    fs::rename(managed_path, archived).map_err(|_| BrokerError::Storage)?;
+                }
                 crate::sync_directory(&recovery).map_err(|_| BrokerError::Storage)?;
                 crate::sync_directory(directory).map_err(|_| BrokerError::Storage)?;
             }
-            grant.cpa_projection_removed = true;
+            grant.cpa_projection_removed = false;
+            if let Some(management) = &self.cpa_management {
+                if managed_path
+                    .try_exists()
+                    .map_err(|_| BrokerError::Storage)?
+                {
+                    return Err(BrokerError::ConsumerConflict);
+                }
+                management.verify_absent(managed_path)?;
+                if managed_path != destination {
+                    management.verify_absent(&destination)?;
+                }
+                grant.cpa_projection_removed = true;
+            }
             return Ok(());
         }
 
