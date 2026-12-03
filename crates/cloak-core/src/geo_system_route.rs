@@ -68,10 +68,10 @@ fn route_for_settings(url: &str, settings: &CFDictionary<CFString, CFType>) -> R
         }
         let scheme = if kind == CFString::wrap_under_get_rule(kCFProxyTypeSOCKS) {
             "socks5h"
-        } else if kind == CFString::wrap_under_get_rule(kCFProxyTypeHTTP)
-            || kind == CFString::wrap_under_get_rule(kCFProxyTypeHTTPS)
-        {
+        } else if kind == CFString::wrap_under_get_rule(kCFProxyTypeHTTP) {
             "http"
+        } else if kind == CFString::wrap_under_get_rule(kCFProxyTypeHTTPS) {
+            "https"
         } else {
             return Err(invalid_data("系统使用自动代理等未解析路由，未直连查询"));
         };
