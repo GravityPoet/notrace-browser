@@ -166,9 +166,9 @@ cd "$(git rev-parse --show-toplevel)" && bash packaging/switch-independent-engin
 - **不阻塞界面**：Tauri 选择器把文件、GeoIP、代理中继和浏览器启动放到后台 worker；慢代理不会冻结账号列表。
 - **一次预检**：点击启动时由核心完成一次隐私/出口检查并直接启动，不再先完整预检、再重复查询一次。
 - **可取消、可重试**：启动检查期间按钮切换为“取消”；取消标记会中断 Geo 等待，并在真正创建浏览器进程前再次熔断。失败或取消后可直接重试，不改变账号 Seed、代理或 profile。
-- **严格限时与双源共识**：`ipwho.is`、`ipinfo.io`、`geojs.io` 三家来源单轮并行请求 4 秒；只有规范化后的公网 IP、国家、时区和 ASN 至少 2/3 完全一致，才可驱动自动时区、语言、WebRTC 参数或写入 5 分钟代理缓存。界面和 JSON 明确区分“一致、单源、冲突、不可用”；首轮未达成共识会用全新连接再试一轮，总上限约 8 秒。直连或系统 VPN 不沿用旧出口缓存。
-- **代理短缓存**：显式配置的账号代理只缓存 5 分钟，缓存文件按账号目录 0600 保存；缓存只绑定 `.cloak-proxy` 文件修订元数据，既不保存明文，也不保存密码派生哈希。代理配置一改就重新验证。
-- **启动诊断**：界面显示实际引擎完整版本、代理出口、GeoIP 缓存命中和预检/启动耗时；不会把代理密码回传给前端。
+- **严格限时与双源共识**：`ipwho.is`、`ipinfo.io`、`geojs.io` 单轮并行查询 4 秒；规范化后的公网 IP、国家、时区和 ASN 至少 2/3 一致，才采用自动设置。单源、冲突或不可用会提示；首轮未达成共识会用新连接再试一轮。
+- **按当前出口检查**：“检查出口”和新启动都重新查询，即使代理地址没变也不沿用旧节点。新版不读写旧的五分钟 GeoIP 磁盘缓存，也不删除历史文件。详情区分别显示预期区域标签、已核验的出口国家/地区和 IANA 时区；GeoIP 不证明物理位置。运行中的浏览器需重新启动才能采用新的启动时区。
+- **启动诊断**：界面显示实际引擎版本、出口核验结果和预检/启动耗时，不回传代理密码。优先使用账号显式代理；没有账号或进程显式代理时，macOS 按每个查询网址选取系统直连、手动 HTTPS 隧道或 SOCKS 路径。遇到未解析的自动代理不偷偷直连。
 - **单实例与窗口恢复**：重复打开选择器会聚焦已有窗口；浏览器账号窗口会恢复上次合法尺寸/位置，也可用 `CLOAK_WINDOW_GEOMETRY=x,y,width,height` 明确指定。
 - **挑战信号**：实机审计同时检查挑战页 DOM/iframe 与 [Cloudflare 官方响应信号](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/) `cf-mitigated: challenge`；嵌入式 Turnstile widget 与阻断式 Challenge Page 分开报告，不把正常控件误判成整页阻断。
 - **官方测试密钥回归**：`--site cloudflare-turnstile-test` 只在本地合成页面使用 [Cloudflare 官方 dummy sitekey/secret](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)，验证 widget、dummy token 与 Siteverify；测试凭据不会进入生产账号配置。

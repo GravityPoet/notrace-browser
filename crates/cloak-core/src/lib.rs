@@ -46,6 +46,8 @@ pub use workspace::{
 pub(crate) use workspace::{should_skip_archive_path, validate_workspace_archive_path};
 
 use rand::Rng;
+#[cfg(target_os = "macos")]
+mod geo_system_route;
 use regex::Regex;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -84,7 +86,6 @@ const FAKE_IP_ADDRESS_SPACE_OVERRIDE: &str =
 const CONTENT_SETTING_ALLOW: i64 = 1;
 const CONTENT_SETTING_BLOCK: i64 = 2;
 const EXTENSION_MIME_REQUEST_HANDLING_FLAG: &str = "extension-mime-request-handling@2";
-const GEO_CACHE_TTL_SECS: u64 = 300;
 const GEO_ATTEMPT_TIMEOUT_SECS: u64 = 4;
 const GEO_LOOKUP_ATTEMPTS: usize = 2;
 const MAX_ACCOUNT_NOTE_CHARS: usize = 1000;
@@ -667,13 +668,6 @@ struct ProxyConfig {
     browser_arg: Option<String>,
     relay_needed: bool,
     reqwest_proxy_url: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct GeoCacheEntry {
-    cache_key: String,
-    checked_at: u64,
-    geo: GeoPlan,
 }
 
 struct ExtraExtensionPlan {
@@ -1264,41 +1258,25 @@ fn build_launch_plan_for_url(
     if runtime.blocks_launch {
         privacy_failures.push(runtime.message.clone());
     }
-    let (geo, geo_cache_hit) = if options.skip_geo {
-        (
-            GeoPlan {
-                exit_ip: None,
-                country: None,
-                timezone: env::var("TZ").ok(),
-                consensus: GeoConsensus::Unavailable,
-                ..GeoPlan::default()
-            },
-            false,
-        )
+    let geo = if options.skip_geo {
+        GeoPlan {
+            // Explicit skip preserves caller-controlled launch behavior, not an IP observation.
+            timezone: env::var("TZ").ok(),
+            ..GeoPlan::default()
+        }
     } else {
-        match lookup_geo_cached(
-            &profile_path,
-            &proxy_config,
-            !options.dry_run,
-            options.cancellation.as_deref(),
-        ) {
-            Ok((geo, cache_hit)) => (geo, cache_hit),
+        // A proxy URL (notably a local node picker) can stay unchanged while
+        // its actual exit rotates. Check the current route; do not read or
+        // persist IP addresses in per-profile GeoIP caches.
+        match lookup_geo(&proxy_config, options.cancellation.as_deref()) {
+            Ok(geo) => geo,
             Err(CloakError::LaunchCancelled) => return Err(CloakError::LaunchCancelled),
             Err(err) => {
                 privacy_failures.push(format!(
                     "无法通过账号出口解析公网 IP/timezone（proxy={}，error={}）。",
                     proxy_config.display, err
                 ));
-                (
-                    GeoPlan {
-                        exit_ip: None,
-                        country: None,
-                        timezone: env::var("TZ").ok(),
-                        consensus: GeoConsensus::Unavailable,
-                        ..GeoPlan::default()
-                    },
-                    false,
-                )
+                GeoPlan::default()
             }
         }
     };
@@ -1457,7 +1435,7 @@ fn build_launch_plan_for_url(
             raw_url: proxy_config.raw_url,
         },
         geo,
-        geo_cache_hit,
+        geo_cache_hit: false, // retained for existing JSON consumers
         locale,
         browser_identity,
         identity,
@@ -3036,57 +3014,6 @@ fn zip_error(err: zip::result::ZipError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err)
 }
 
-fn lookup_geo_cached(
-    profile_path: &Path,
-    proxy: &ProxyConfig,
-    allow_cache_write: bool,
-    cancellation: Option<&AtomicBool>,
-) -> Result<(GeoPlan, bool)> {
-    ensure_launch_not_cancelled(cancellation)?;
-    // A direct/VPN exit can change outside this process, so never reuse a
-    // cached answer for it. Explicit per-account proxies have a stable key and
-    // can safely reuse a short-lived answer to avoid a second network stall.
-    let Some(_) = proxy.raw_url.as_deref() else {
-        return lookup_geo(proxy, cancellation).map(|geo| (geo, false));
-    };
-    let cache_key = geo_cache_revision(profile_path);
-    let cache_path = profile_path.join(".cloak-geo-cache.json");
-    if let (Some(cache_key), Ok(body)) = (cache_key.as_deref(), fs::read_to_string(&cache_path)) {
-        if let Ok(entry) = serde_json::from_str::<GeoCacheEntry>(&body) {
-            let now = current_epoch_secs();
-            let fresh = entry.cache_key == cache_key
-                && entry.checked_at <= now
-                && now.saturating_sub(entry.checked_at) <= GEO_CACHE_TTL_SECS
-                && entry.geo.is_trusted()
-                && entry.geo.exit_ip.is_some()
-                && entry.geo.timezone.as_deref().map(valid_tz).unwrap_or(false);
-            if fresh {
-                ensure_launch_not_cancelled(cancellation)?;
-                return Ok((entry.geo, true));
-            }
-        }
-    }
-
-    let geo = lookup_geo(proxy, cancellation)?;
-    if allow_cache_write {
-        let Some(cache_key) = geo_cache_revision(profile_path) else {
-            return Ok((geo, false));
-        };
-        let entry = GeoCacheEntry {
-            cache_key,
-            checked_at: current_epoch_secs(),
-            geo: geo.clone(),
-        };
-        // A cache write is best-effort: a read-only or locked profile must not
-        // turn a successful launch into a failure. The profile remains private
-        // because write_secret_atomic applies 0700/0600 permissions.
-        if let Ok(encoded) = serde_json::to_string(&entry) {
-            let _ = write_secret_atomic(&cache_path, &encoded);
-        }
-    }
-    Ok((geo, false))
-}
-
 fn lookup_geo(proxy: &ProxyConfig, cancellation: Option<&AtomicBool>) -> Result<GeoPlan> {
     ensure_launch_not_cancelled(cancellation)?;
     let mut best_result: Option<GeoPlan> = None;
@@ -3135,11 +3062,6 @@ fn lookup_geo_attempt(
     cancellation: Option<&AtomicBool>,
 ) -> Result<Option<GeoPlan>> {
     ensure_launch_not_cancelled(cancellation)?;
-    let mut builder = Client::builder().timeout(Duration::from_secs(GEO_ATTEMPT_TIMEOUT_SECS));
-    if let Some(proxy_url) = &proxy.reqwest_proxy_url {
-        builder = builder.proxy(reqwest::Proxy::all(proxy_url)?);
-    }
-    let client = builder.build()?;
     let sources = [
         ("https://ipwho.is/", "ipwho"),
         ("https://ipinfo.io/json", "ipinfo"),
@@ -3151,17 +3073,41 @@ fn lookup_geo_attempt(
     let (sender, receiver) = mpsc::channel();
     let source_count = sources.len();
     for (url, source) in sources {
-        let client = client.clone();
+        let configured = proxy.reqwest_proxy_url.clone();
         let sender = sender.clone();
         thread::spawn(move || {
-            let result = client
-                .get(url)
-                .send()
-                .ok()
-                .and_then(|response| response.error_for_status().ok())
-                .and_then(|response| response.text().ok())
-                .and_then(|text| parse_geo_json(source, &text));
-            let _ = sender.send(result);
+            let query = || -> Option<GeoObservation> {
+                let mut builder = Client::builder()
+                    .timeout(Duration::from_secs(GEO_ATTEMPT_TIMEOUT_SECS))
+                    .redirect(reqwest::redirect::Policy::none());
+                if let Some(route) = configured {
+                    builder = builder.proxy(reqwest::Proxy::all(route).ok()?);
+                } else {
+                    // Explicit process proxies keep reqwest's NO_PROXY semantics.
+                    // GUI launches normally lack those variables; consult the
+                    // macOS per-URL route (including system proxy exceptions).
+                    #[cfg(target_os = "macos")]
+                    if !["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+                        .iter()
+                        .any(|k| env::var_os(k).is_some_and(|v| !v.is_empty()))
+                    {
+                        builder = builder.no_proxy();
+                        if let Some(route) = geo_system_route::proxy_for(url).ok()? {
+                            builder = builder.proxy(reqwest::Proxy::all(route).ok()?);
+                        }
+                    }
+                }
+                let response = builder.build().ok()?.get(url).send().ok()?;
+                if !response.status().is_success() {
+                    return None;
+                }
+                let mut body = String::new();
+                response.take(65537).read_to_string(&mut body).ok()?;
+                (body.len() <= 65536)
+                    .then(|| parse_geo_json(source, &body))
+                    .flatten()
+            };
+            let _ = sender.send(query());
         });
     }
     drop(sender);
@@ -3242,17 +3188,6 @@ fn ensure_launch_not_cancelled(cancellation: Option<&AtomicBool>) -> Result<()> 
         return Err(CloakError::LaunchCancelled);
     }
     Ok(())
-}
-
-fn geo_cache_revision(profile_path: &Path) -> Option<String> {
-    // Bind cache validity to the private proxy config file's revision without
-    // persisting any raw credential or credential-derived digest. Atomic proxy
-    // edits change this metadata, including password-only rotations.
-    let metadata = fs::metadata(profile_path.join(".cloak-proxy")).ok()?;
-    let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    let revision = format!("geo-cache:v3:{}:{}", metadata.len(), modified.as_nanos());
-    let digest = Sha256::digest(revision.as_bytes());
-    Some(hex_digest(&digest))
 }
 
 fn parse_geo_json(source: &str, body: &str) -> Option<GeoObservation> {
@@ -3366,18 +3301,41 @@ fn resolve_geo_consensus(observations: Vec<GeoObservation>) -> Option<GeoPlan> {
 }
 
 fn normalize_geo_observation(mut observation: GeoObservation) -> Option<GeoObservation> {
-    observation.exit_ip = observation
+    let address = observation
         .exit_ip
         .trim()
         .parse::<std::net::IpAddr>()
         .ok()?
-        .to_string();
+        .to_canonical();
+    let non_public = match address {
+        std::net::IpAddr::V4(ip) => {
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_documentation()
+                || ip.is_multicast()
+                || ip.octets()[0] == 0
+                || ip.octets()[0] >= 240
+                || matches!(ip.octets(), [100, 64..=127, ..] | [198, 18..=19, ..] | [192, 0, 0, 0..=8 | 11..=255])
+        }
+        std::net::IpAddr::V6(ip) => {
+            !(0x2000..0x4000).contains(&ip.segments()[0])
+                || matches!(
+                    ip.segments(),
+                    [0x2001, 0xdb8, ..] | [0x2001, 2, 0, ..] | [0x3fff, 0..=0xfff, ..]
+                )
+        }
+    };
+    if non_public {
+        return None;
+    }
+    observation.exit_ip = address.to_string();
     observation.country = observation.country.trim().to_ascii_uppercase();
-    observation.timezone = observation.timezone.trim().to_string();
+    observation.timezone = canonical_geo_timezone(observation.timezone.trim())?;
     observation.asn = normalize_asn(&observation.asn)?;
-    if observation.source.trim().is_empty()
+    if !matches!(observation.source.as_str(), "ipwho" | "ipinfo" | "geojs")
         || observation.country.len() != 2
-        || !valid_tz(&observation.timezone)
+        || !observation.country.bytes().all(|b| b.is_ascii_uppercase())
     {
         return None;
     }
@@ -4255,9 +4213,74 @@ fn read_window_geometry(profile_path: &Path) -> Option<(i64, i64, u32, u32)> {
 }
 
 fn valid_tz(tz: &str) -> bool {
-    Regex::new(r"^[A-Za-z]+/[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)?$")
-        .expect("timezone regex")
-        .is_match(tz)
+    canonical_geo_timezone(tz).is_some()
+}
+
+fn canonical_geo_timezone(tz: &str) -> Option<String> {
+    // Use the same IANA data as the host; aliases on macOS can be hard links,
+    // so resolving filesystem symlinks alone does not normalize provider votes.
+    if tz.is_empty()
+        || tz.len() > 128
+        || !tz.split('/').all(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+-".contains(&b))
+        })
+    {
+        return None;
+    }
+    static ZONES: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    let zones = ZONES.get_or_init(|| {
+        let mut zones = std::collections::HashMap::new();
+        if let Ok(table) = fs::read_to_string("/usr/share/zoneinfo/tzdata.zi") {
+            for line in table.lines() {
+                let mut fields = line.split_whitespace();
+                match (fields.next(), fields.next(), fields.next()) {
+                    (Some("Z" | "Zone"), Some(name), _) => {
+                        zones.insert(name.to_owned(), name.to_owned());
+                    }
+                    (Some("L" | "Link"), Some(name), Some(alias)) => {
+                        zones.insert(alias.to_owned(), name.to_owned());
+                    }
+                    _ => (),
+                }
+            }
+        }
+        zones
+    });
+    if !zones.is_empty() {
+        let mut name = tz;
+        for _ in 0..10 {
+            let next = zones.get(name)?;
+            if next == name {
+                return Some(if name == "Etc/GMT" { "Etc/UTC" } else { name }.to_owned());
+            }
+            name = next;
+        }
+        return None;
+    }
+    // Older Unix systems may ship compiled zoneinfo only.
+    #[cfg(unix)]
+    {
+        if matches!(tz, "UTC" | "GMT" | "Etc/GMT" | "Etc/UTC") {
+            return Some("Etc/UTC".into());
+        }
+        if !tz.contains('/') || tz.starts_with("posix/") || tz.starts_with("right/") {
+            return None;
+        }
+        let mut header = [0; 4];
+        File::open(Path::new("/usr/share/zoneinfo").join(tz))
+            .ok()?
+            .read_exact(&mut header)
+            .ok()?;
+        (&header == b"TZif").then(|| tz.to_owned())
+    }
+    #[cfg(not(unix))]
+    {
+        // Preserve the existing non-Unix contract if there is no system tzdb.
+        (tz.contains('/') || matches!(tz, "UTC" | "GMT")).then(|| tz.to_owned())
+    }
 }
 
 fn browser_identity_plan(engine: &EngineVersion) -> Value {
@@ -4397,25 +4420,32 @@ fn format_header_brands(value: Option<&Value>) -> Option<String> {
 }
 
 fn region_matches(label: &str, country: &str, tz: &str) -> bool {
+    let label = label.trim();
     if label.is_empty() {
         return true;
     }
-    let hay = format!("{country} {tz}")
-        .to_ascii_lowercase()
+    if label.len() == 2 && label.bytes().all(|c| c.is_ascii_alphabetic()) {
+        return label.eq_ignore_ascii_case(country);
+    }
+    if !label.is_ascii() {
+        return false;
+    }
+    if label.contains('/') {
+        return canonical_geo_timezone(label)
+            .zip(canonical_geo_timezone(tz))
+            .is_some_and(|(a, b)| a == b);
+    }
+    let hay = format!("{country} {tz}").to_ascii_lowercase();
+    let hay: Vec<_> = hay
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    for token in label
-        .to_ascii_lowercase()
+        .collect();
+    let lower = label.to_ascii_lowercase();
+    let tokens: Vec<_> = lower
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| s.len() >= 2)
-    {
-        if !hay.contains(token) {
-            return false;
-        }
-    }
-    true
+        .filter(|s| !s.is_empty())
+        .collect();
+    !tokens.is_empty() && tokens.iter().all(|t| hay.contains(t))
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
@@ -5366,42 +5396,77 @@ mod tests {
     }
 
     #[test]
-    fn proxy_geo_cache_hit_is_short_lived_and_keyed_without_raw_url() {
+    fn geo_preflight_never_trusts_legacy_disk_cache_over_current_proxy() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = dir.path().join("profile");
-        fs::create_dir_all(&profile).unwrap();
-        let proxy_raw = "socks5://private-user:private-pass@example.net:1080";
-        let proxy = proxy_config(proxy_raw).unwrap();
-        write_secret_atomic(&profile.join(".cloak-proxy"), proxy_raw).unwrap();
-        let first_revision = geo_cache_revision(&profile).unwrap();
-        let cache = GeoCacheEntry {
-            cache_key: first_revision.clone(),
-            checked_at: current_epoch_secs(),
-            geo: GeoPlan {
-                exit_ip: Some("203.0.113.10".to_string()),
-                country: Some("JP".to_string()),
-                timezone: Some("Asia/Tokyo".to_string()),
-                asn: Some("AS64501".to_string()),
-                consensus: GeoConsensus::Agreement,
-                observations: Vec::new(),
-            },
+        let config = CloakConfig {
+            repo_root: dir.path().into(),
+            account_base: dir.path().join("accounts"),
+            extension_source: dir.path().join("extension"),
+            cloakbrowser_root: dir.path().join("browser"),
         };
+        fs::create_dir_all(&config.extension_source).unwrap();
+        let browser = config
+            .cloakbrowser_root
+            .join(current_browser_relative_path());
+        fs::create_dir_all(browser.parent().unwrap()).unwrap();
+        fs::write(&browser, "").unwrap();
+        let profile = config.profile_dir("fixture");
+        fs::create_dir_all(&profile).unwrap();
+        // A local proxy accepts connections but is explicitly offline. It is
+        // the only destination; no requests or profile data go to providers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let proxy_file = profile.join(".cloak-proxy");
+        write_secret_atomic(&proxy_file, &format!("http://127.0.0.1:{port}")).unwrap();
+        let stat = fs::metadata(proxy_file).unwrap();
+        let ns = stat
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let key = hex_digest(&Sha256::digest(
+            format!("geo-cache:v3:{}:{ns}", stat.len()).as_bytes(),
+        ));
         let cache_path = profile.join(".cloak-geo-cache.json");
-        write_secret_atomic(&cache_path, &serde_json::to_string(&cache).unwrap()).unwrap();
-
-        let (geo, hit) = lookup_geo_cached(&profile, &proxy, false, None).unwrap();
-        assert!(hit);
-        assert_eq!(geo.exit_ip.as_deref(), Some("203.0.113.10"));
-        let body = fs::read_to_string(cache_path).unwrap();
-        assert!(!body.contains("private-pass"));
-        assert!(!body.contains("private-user"));
-        thread::sleep(Duration::from_millis(10));
-        write_secret_atomic(
-            &profile.join(".cloak-proxy"),
-            "socks5://private-user:rotated-secret@example.net:1080",
-        )
-        .unwrap();
-        assert_ne!(first_revision, geo_cache_revision(&profile).unwrap());
+        let legacy=serde_json::json!({"cache_key":key,"checked_at":current_epoch_secs(),"geo":{"exit_ip":"8.8.8.8","country":"JP","timezone":"Asia/Tokyo","asn":"AS64501","consensus":"agreement"}}).to_string();
+        write_secret_atomic(&cache_path, &legacy).unwrap();
+        let before = fs::read(&cache_path).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = stop.clone();
+        let responder = thread::spawn(move || {
+            let mut connections = 0;
+            while !done.load(Ordering::Acquire) {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let _ = s.write_all(
+                        b"HTTP/1.1 503 Offline\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    connections += 1;
+                } else {
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+            connections
+        });
+        let result = build_launch_plan(
+            &config,
+            "fixture",
+            &LaunchOptions {
+                dry_run: true,
+                skip_geo: false,
+                ..Default::default()
+            },
+        );
+        stop.store(true, Ordering::Release);
+        let connections = responder.join().unwrap();
+        let plan = result.unwrap();
+        assert!(connections > 0);
+        assert!(!plan.geo_cache_hit);
+        assert_eq!(plan.geo.consensus, GeoConsensus::Unavailable);
+        assert!(plan.geo.exit_ip.is_none() && plan.geo.timezone.is_none());
+        assert!(!plan.privacy_failures.is_empty());
+        assert_eq!(fs::read(cache_path).unwrap(), before);
     }
 
     #[test]
@@ -5442,14 +5507,14 @@ mod tests {
     #[test]
     fn geojs_response_parses_complete_ip_timezone() {
         let body = r#"{
-            "ip": "203.0.113.21",
+            "ip": "8.8.8.8",
             "country_code": "JP",
             "timezone": "Asia/Tokyo",
             "asn": 64501
         }"#;
         let geo = parse_geo_json("geojs", body).unwrap();
 
-        assert_eq!(geo.exit_ip, "203.0.113.21");
+        assert_eq!(geo.exit_ip, "8.8.8.8");
         assert_eq!(geo.country, "JP");
         assert_eq!(geo.timezone, "Asia/Tokyo");
         assert_eq!(geo.asn, "AS64501");
@@ -5458,7 +5523,7 @@ mod tests {
             "ipwho",
             r#"{
                 "success": true,
-                "ip": "203.0.113.21",
+                "ip": "8.8.8.8",
                 "country_code": "jp",
                 "timezone": {"id": "Asia/Tokyo"},
                 "connection": {"asn": 64501}
@@ -5468,7 +5533,7 @@ mod tests {
         let ipinfo = parse_geo_json(
             "ipinfo",
             r#"{
-                "ip": "203.0.113.21",
+                "ip": "8.8.8.8",
                 "country": "JP",
                 "timezone": "Asia/Tokyo",
                 "org": "AS64501 Example Network"
@@ -7005,7 +7070,7 @@ mod tests {
     fn geo_consensus_requires_two_matching_complete_sources() {
         let matching = GeoObservation {
             source: "ipwho".to_string(),
-            exit_ip: "203.0.113.9".to_string(),
+            exit_ip: "8.8.8.8".to_string(),
             country: "jp".to_string(),
             timezone: "Asia/Tokyo".to_string(),
             asn: "AS64501".to_string(),
@@ -7016,7 +7081,7 @@ mod tests {
         second.asn = "AS64501 Example Network".to_string();
         let conflicting = GeoObservation {
             source: "geojs".to_string(),
-            exit_ip: "198.51.100.4".to_string(),
+            exit_ip: "1.1.1.1".to_string(),
             country: "US".to_string(),
             timezone: "America/Los_Angeles".to_string(),
             asn: "AS64599".to_string(),
@@ -7025,7 +7090,7 @@ mod tests {
         let geo = resolve_geo_consensus(vec![matching, second, conflicting]).unwrap();
 
         assert_eq!(geo.consensus, GeoConsensus::Agreement);
-        assert_eq!(geo.exit_ip.as_deref(), Some("203.0.113.9"));
+        assert_eq!(geo.exit_ip.as_deref(), Some("8.8.8.8"));
         assert_eq!(geo.country.as_deref(), Some("JP"));
         assert_eq!(geo.timezone.as_deref(), Some("Asia/Tokyo"));
         assert_eq!(geo.asn.as_deref(), Some("AS64501"));
@@ -7036,7 +7101,7 @@ mod tests {
     fn geo_consensus_distinguishes_single_source_from_conflict() {
         let tokyo = GeoObservation {
             source: "ipwho".to_string(),
-            exit_ip: "203.0.113.9".to_string(),
+            exit_ip: "8.8.8.8".to_string(),
             country: "JP".to_string(),
             timezone: "Asia/Tokyo".to_string(),
             asn: "AS64501".to_string(),
@@ -7049,7 +7114,7 @@ mod tests {
             tokyo,
             GeoObservation {
                 source: "ipinfo".to_string(),
-                exit_ip: "198.51.100.4".to_string(),
+                exit_ip: "1.1.1.1".to_string(),
                 country: "US".to_string(),
                 timezone: "America/Los_Angeles".to_string(),
                 asn: "AS64599".to_string(),
@@ -7062,14 +7127,14 @@ mod tests {
         let duplicate_source = resolve_geo_consensus(vec![
             GeoObservation {
                 source: "ipwho".to_string(),
-                exit_ip: "203.0.113.9".to_string(),
+                exit_ip: "8.8.8.8".to_string(),
                 country: "JP".to_string(),
                 timezone: "Asia/Tokyo".to_string(),
                 asn: "AS64501".to_string(),
             },
             GeoObservation {
                 source: "ipwho".to_string(),
-                exit_ip: "203.0.113.9".to_string(),
+                exit_ip: "8.8.8.8".to_string(),
                 country: "JP".to_string(),
                 timezone: "Asia/Tokyo".to_string(),
                 asn: "AS64501".to_string(),
@@ -7077,6 +7142,77 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(duplicate_source.consensus, GeoConsensus::SingleSource);
+    }
+
+    #[test]
+    fn geo_does_not_vote_with_private_addresses_or_malformed_metadata() {
+        let row = GeoObservation {
+            source: "geojs".into(),
+            exit_ip: "2606:4700:4700::1111".into(),
+            country: "US".into(),
+            timezone: "America/New_York".into(),
+            asn: "AS64501".into(),
+        };
+        assert!(normalize_geo_observation(row.clone()).is_some());
+        for ip in [
+            "127.0.0.1",
+            "::1",
+            "100.64.0.8",
+            "198.18.0.5",
+            "192.168.2.1",
+            "203.0.113.9",
+            "224.0.0.1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "2001:db8::1",
+        ] {
+            assert!(
+                normalize_geo_observation(GeoObservation {
+                    exit_ip: ip.into(),
+                    ..row.clone()
+                })
+                .is_none(),
+                "{ip}"
+            );
+        }
+        for zone in [
+            "Mars/Olympus",
+            "../../etc/localtime",
+            "posix/America/New_York",
+        ] {
+            assert!(normalize_geo_observation(GeoObservation {
+                timezone: zone.into(),
+                ..row.clone()
+            })
+            .is_none());
+        }
+        assert!(normalize_geo_observation(GeoObservation {
+            country: "??".into(),
+            ..row.clone()
+        })
+        .is_none());
+        let geo = resolve_geo_consensus(vec![
+            row.clone(),
+            GeoObservation {
+                source: "ipwho".into(),
+                timezone: "US/Eastern".into(),
+                ..row
+            },
+        ])
+        .unwrap();
+        assert!(geo.is_trusted());
+        assert_eq!(geo.timezone.as_deref(), Some("America/New_York"));
+    }
+
+    #[test]
+    fn region_constraint_is_not_satisfied_by_an_incidental_substring_or_no_tokens() {
+        assert!(!region_matches("US", "AU", "Australia/Sydney"));
+        assert!(!region_matches("日本", "US", "America/New_York"));
+        assert!(!region_matches("!!!", "JP", "Asia/Tokyo"));
+        assert!(!region_matches("Tok", "JP", "Asia/Tokyo"));
+        assert!(region_matches(" jp ", "JP", "Asia/Tokyo"));
+        assert!(region_matches("Tokyo", "JP", "Asia/Tokyo"));
+        assert!(region_matches("US/Eastern", "US", "America/New_York"));
     }
 
     #[test]

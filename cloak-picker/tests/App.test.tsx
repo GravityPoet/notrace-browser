@@ -2176,6 +2176,9 @@ describe("Cloak Picker dialog regressions", () => {
     expect(document.querySelector(".detail")?.textContent).toContain("开发预览模拟数据");
     expect(document.querySelector(".detail")?.textContent).toContain("203.0.113.42");
     expect(document.querySelector(".detail")?.textContent).toContain("出口 IP（开发模拟）");
+    expect(document.querySelector(".detail")?.textContent).toContain("预期区域（标签）");
+    expect(document.querySelector(".detail")?.textContent).toContain("出口国家/地区");
+    expect(diagnostics?.textContent).not.toContain("5 分钟");
     expect(document.querySelector(".launchStatus")?.textContent).toContain("已启动");
     expect(mockCommandCountForTest("launch_account")).toBe(1);
     expect(mockCommandCountForTest("launch_preflight")).toBe(0);

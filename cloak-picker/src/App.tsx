@@ -2576,7 +2576,8 @@ export default function App() {
           timezone: result.diagnostics.timezone,
           asn: result.diagnostics.asn,
           consensus: result.diagnostics.geo_consensus,
-          observations: current.geo.observations,
+          // A launch is a new observation, not a continuation of an older inspection.
+          observations: [],
         },
         identity: result.diagnostics.identity,
         runtime: result.diagnostics.runtime,
@@ -3748,11 +3749,12 @@ export default function App() {
 
 
                   <InspectorGroup title="网络">
-                    <InfoRow icon={<Tag size={15} />} label="区域" value={selected.region ?? "未设置"} />
+                    <InfoRow icon={<Tag size={15} />} label="预期区域（标签）" value={selected.region ?? "未设置"} />
                     <InfoRow icon={<Globe2 size={15} />} label="语言" value={selected.locale_enabled ? "跟随出口" : "关"} />
                     <InfoRow icon={<Network size={15} />} label="代理" value={proxyLabel} />
                     <InfoRow label={mockPreview ? "出口 IP（开发模拟）" : "出口 IP"} value={plan?.geo.exit_ip ?? "启动时解析"} />
-                    <InfoRow label="时区" value={plan?.geo.timezone ?? "启动时解析"} />
+                    <InfoRow label="出口国家/地区" value={plan?.geo.consensus === "agreement" ? plan.geo.country ?? "未知" : "未确认"} />
+                    <InfoRow label="出口时区" value={plan?.geo.consensus === "agreement" ? plan.geo.timezone ?? "未知" : "未确认"} />
                     <InfoRow label="ASN" value={plan?.geo.asn ?? "启动时解析"} />
                     <InfoRow label="GeoIP 交叉确认" value={plan ? geoConsensusLabel(plan.geo.consensus) : "未解析"} />
                   </InspectorGroup>
@@ -3762,7 +3764,6 @@ export default function App() {
                     <InfoRow label="自测插件" value={plan ? extensionSummary(plan.selftest_extension_paths) : "未解析"} />
                     <InfoRow label="引擎版本" value={plan?.engine_version ? `Chromium ${plan.engine_version}` : "未解析"} mono />
                     <InfoRow label="运行时来源" value={plan?.runtime.message ?? "未解析"} />
-                    <InfoRow label="出口缓存" value={plan?.geo_cache_hit ? "代理缓存命中（5 分钟内）" : "未使用缓存"} />
                     <InfoRow copyable={Boolean(plan)} label="浏览器" value={plan?.browser_binary ?? "未解析"} mono />
                   </InspectorGroup>
                 </section>
@@ -3776,7 +3777,7 @@ export default function App() {
                       <span>代理</span><strong>{launchStatus.result.diagnostics.proxy_display}</strong>
                       <span>{mockPreview ? "出口（开发模拟）" : "出口"}</span><strong>{launchStatus.result.diagnostics.exit_ip ?? "未取得"}</strong>
                       <span>地区</span><strong>{launchStatus.result.diagnostics.country ?? "未取得"}</strong>
-                      <span>缓存</span><strong>{launchStatus.result.diagnostics.geo_cache_hit ? "命中（5 分钟内）" : "未命中"}</strong>
+                      <span>时区校验</span><strong>{geoConsensusLabel(launchStatus.result.diagnostics.geo_consensus)}</strong>
                     </div>
                     <div className="capabilityList" title="当前实际可用的编排能力，不代表引擎已升级到 Pro 版本">
                       {launchStatus.result.diagnostics.capabilities.map((capability) => (

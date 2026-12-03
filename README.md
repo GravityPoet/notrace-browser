@@ -254,7 +254,7 @@ node selftest/run-live-challenge-audit.mjs --headed --proxy-server http://127.0.
 
 Normal account launches keep the GeoIP, proxy, and privacy gates but do not run the two-profile headless browser self-test. Run checks explicitly from Cloak Picker (`检查出口` / `挑战兼容`), or opt in for CLI and legacy-script launches with `CLOAK_PREFLIGHT=async` or `CLOAK_PREFLIGHT=strict`.
 
-GeoIP now requires a 2-of-3 agreement across `ipwho.is`, `ipinfo.io`, and `geojs.io`. A vote matches only when normalized public IP, country, timezone, and ASN all match. Picker and JSON diagnostics explicitly report `agreement`, `single-source`, `conflict`, or `unavailable`; only `agreement` may drive automatic timezone, locale, and WebRTC fingerprint arguments or enter the five-minute proxy cache.
+Both **Check exit** and a new launch query `ipwho.is`, `ipinfo.io`, and `geojs.io` through the configured route. Two sources must agree on the public IP, country, timezone and ASN. The picker distinguishes the expected region label from the observed country and timezone. It no longer reads or writes the old five-minute GeoIP disk cache: a proxy can rotate exits without changing its URL. Single-source, conflicting or unavailable results do not drive automatic settings. GeoIP is an estimate, not a location guarantee; an already-running browser must be relaunched to adopt a new launch timezone.
 
 ### Verification Pipeline
 Validate CLI arguments, contract hooks, and headless privacy engines:
