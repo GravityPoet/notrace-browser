@@ -1642,32 +1642,32 @@ summary:focus-visible {
 .workbenchAuthorizationFilters .brokerFilterTab small { margin-left: 3px; font-size: 10px; font-variant-numeric: tabular-nums; opacity: 0.75; }
 .workbenchAuthorizationFilters .issue { color: var(--danger); }
 .workbenchAuthorizationFilters .issue.active { background: var(--danger-soft); box-shadow: none; }
-.workbenchAccountHeader { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; padding: 16px 18px 10px; background: var(--panel); min-width: 0; }
+.workbenchAccountHeader { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; padding: 24px 22px 14px; background: var(--panel); min-width: 0; }
 .workbenchAccountHeader .titleBlock { flex: 1 1 220px; min-width: 0; }
 .workbenchAccountHeader .accountNameHeading { font-size: 19px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
 .workbenchAccountHeader .accountNameControl { width: fit-content; }
-.workbenchAccountActions { display: flex; align-items: center; flex-wrap: wrap; flex: 0 0 auto; max-width: 100%; gap: 8px; margin-top: 2px; margin-left: auto; }
+.workbenchAccountActions { display: flex; align-items: center; flex-wrap: wrap; flex: 0 0 auto; max-width: 100%; gap: 8px; margin-top: 0; margin-left: auto; }
 .workbenchPrimaryActions { display: flex; align-items: center; gap: 8px; }
 .workbenchAccountActions .workbenchPrimaryActions > button { min-height: 36px; min-width: 88px; padding-inline: 14px; white-space: nowrap; font-size: 13px; }
 .workbenchAccountActions .workbenchPrimaryActions > .authorizationMenuWrap { display: inline-flex; align-items: stretch; }
 .workbenchAccountActions .workbenchPrimaryActions > .authorizationMenuWrap .authorizationMenuTrigger { min-height: 36px; }
 .workbenchAccountActions > button { white-space: nowrap; }
 .workbenchAccountHeader .launchButton { flex: 0 0 auto; white-space: nowrap; }
-.workbenchAccountContext { margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.workbenchTabBar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 0 18px; border-bottom: 1px solid var(--border); background: var(--panel); min-width: 0; }
+.workbenchAccountContext { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.workbenchTabBar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 0 22px; border-bottom: 1px solid var(--border); background: var(--panel); min-width: 0; }
 .workbenchTabBar > .rightPaneTabs,
 .brokerPanelWorkbench > .rightPaneTabs { flex: 0 0 auto; justify-content: flex-start; width: auto; border: 0; border-radius: 0; padding: 0; background: transparent; margin-bottom: -1px; }
-.brokerPanelWorkbench > .rightPaneTabs { border-bottom: 1px solid var(--border); padding: 0 18px; background: var(--panel); margin-bottom: 0; }
+.brokerPanelWorkbench > .rightPaneTabs { border-bottom: 1px solid var(--border); padding: 0 22px; background: var(--panel); margin-bottom: 0; }
 .workbenchTabBar .rightPaneTab,
-.brokerPanelWorkbench > .rightPaneTabs .rightPaneTab { min-height: 40px; border-radius: 0; border-bottom: 2px solid transparent; font-size: 12px; padding: 0 14px; }
+.brokerPanelWorkbench > .rightPaneTabs .rightPaneTab { min-height: 42px; border-radius: 0; border-bottom: 2px solid transparent; font-size: 12px; padding: 0 14px; }
 .workbenchTabBar .rightPaneTab.active,
 .brokerPanelWorkbench > .rightPaneTabs .rightPaneTab.active { border-bottom-color: var(--accent); box-shadow: none; }
-.workbenchTabBar .brokerPanelHeaderActions { margin: 0 0 0 auto; padding: 5px 0; flex: 0 1 auto; gap: 6px; }
+.workbenchTabBar .brokerPanelHeaderActions { margin: 0 0 0 auto; padding: 6px 0; flex: 0 1 auto; gap: 6px; }
 .workbenchTabBar .brokerPanelHeaderActions .secondaryButton { min-height: 28px; padding: 0 9px; font-size: 11px; }
 .workbenchTabBar .brokerPanelHeaderActions .iconButton { width: 28px; min-height: 28px; }
 .workbenchTabBar .brokerServiceButton { min-height: 28px; }
-.brokerPanelWorkbench > .brokerConnectionDetails { margin: 8px 18px 8px; }
-.workbenchBody { flex: 1 1 auto; overflow: auto; min-height: 0; min-width: 0; padding: 16px 18px; background: #f7f8fa; }
+.brokerPanelWorkbench > .brokerConnectionDetails { margin: 10px 22px 8px; }
+.workbenchBody { flex: 1 1 auto; overflow: auto; min-height: 0; min-width: 0; padding: 18px 22px; background: #f7f8fa; }
 .workbenchBody > .inspectorHint { margin: 0 0 12px; background: transparent; padding: 0; }
 .workbenchBody > .brokerRowFeedback { margin-bottom: 12px; }
 .workbenchBody > .brokerJsonNotice { margin-bottom: 12px; }
