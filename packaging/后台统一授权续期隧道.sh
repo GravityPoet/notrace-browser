@@ -10,6 +10,7 @@ active_host=""
 tunnel_ssh() {
   exec /usr/bin/ssh -NT \
     -o BatchMode=yes \
+    -o Compression=yes \
     -o ConnectTimeout=15 \
     -o ConnectionAttempts=1 \
     -o ExitOnForwardFailure=yes \
@@ -21,7 +22,7 @@ tunnel_ssh() {
 tunnel_healthy() {
   local body ok version
   body="$(/usr/bin/curl --silent --show-error --fail --noproxy '*' \
-    --connect-timeout 2 --max-time 3 --max-filesize 4096 "$1" 2>/dev/null)" || return 1
+    --connect-timeout 3 --max-time 6 --max-filesize 4096 "$1" 2>/dev/null)" || return 1
   ok="$(printf '%s' "$body" | /usr/bin/plutil -extract ok raw -o - - 2>/dev/null)" || return 1
   version="$(printf '%s' "$body" | /usr/bin/plutil -extract api_version raw -o - - 2>/dev/null)" || return 1
   [[ "$ok" == true && "$version" == 1 ]]

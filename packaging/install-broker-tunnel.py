@@ -119,7 +119,7 @@ def prune_backups(root: Path, protected: Path | None) -> None:
 def healthy() -> bool:
     try:
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with client.open("http://127.0.0.1:18555/healthz", timeout=3) as response:
+        with client.open("http://127.0.0.1:18555/healthz", timeout=6) as response:
             payload = json.loads(response.read(4097))
         return isinstance(payload, dict) and payload.get("ok") is True and payload.get("api_version") == 1
     except (OSError, ValueError):

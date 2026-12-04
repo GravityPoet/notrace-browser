@@ -202,10 +202,12 @@ tunnel_main
         self.assertEqual((self.root / "hosts").read_text().splitlines()[-1], "backup.example.com")
 
     def test_health_check_requires_real_json_and_has_a_request_deadline(self) -> None:
+        self.assertIn("-o Compression=yes", SCRIPT.read_text())
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(inner) -> None:
                 if inner.path == "/slow":
-                    time.sleep(4)
+                    time.sleep(7)
                 payload = {"ok": True, "api_version": 1} if inner.path == "/healthz" else {"ok": False, "api_version": 1}
                 inner.send_response(200); inner.end_headers()
                 try:
@@ -222,9 +224,14 @@ tunnel_main
             for path, expected in [("/healthz", 0), ("/wrong", 1), ("/slow", 1)]:
                 start = time.monotonic()
                 result = subprocess.run(["/bin/bash", "-c", 'source "$1"; tunnel_healthy "$2"', "fixture", str(SCRIPT),
-                                         f"http://127.0.0.1:{server.server_port}{path}"], timeout=5)
+                                         f"http://127.0.0.1:{server.server_port}{path}"], timeout=9)
                 self.assertEqual(result.returncode, expected)
-                self.assertLess(time.monotonic() - start, 4)
+                elapsed = time.monotonic() - start
+                if path == "/slow":
+                    self.assertGreaterEqual(elapsed, 5.5)
+                    self.assertLess(elapsed, 7.5)
+                else:
+                    self.assertLess(elapsed, 4)
         finally:
             server.shutdown(); server.server_close(); thread.join()
 

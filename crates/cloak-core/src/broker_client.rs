@@ -23,6 +23,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const COCKPIT_IMPORT_TIMEOUT: Duration = Duration::from_secs(15);
+const METADATA_READ_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Serialize, Deserialize)]
 struct Connection {
@@ -753,7 +754,7 @@ fn broker_http_client(endpoint: &url::Url) -> Result<Client> {
         return Ok(client.clone());
     }
     let mut builder = Client::builder()
-        .connect_timeout(Duration::from_secs(3))
+        .connect_timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none());
     if local {
         builder = builder.no_proxy();
@@ -770,14 +771,15 @@ fn request<T: serde::de::DeserializeOwned>(
     path: &str,
     body: Option<Value>,
 ) -> Result<T> {
-    // Metadata polling must finish before the next reconnect attempt. Keep
-    // longer deadlines for explicit OAuth/quota operations.
+    // Metadata polling must remain bounded while tolerating high-latency SSH
+    // tunnels carrying hundreds of managed accounts. Keep longer deadlines for
+    // explicit OAuth/quota operations.
     let timeout = if method == "GET" && path == "/v1/admin/accounts" {
-        5
+        METADATA_READ_TIMEOUT
     } else {
-        40
+        Duration::from_secs(40)
     };
-    request_with_timeout(c, method, path, body, Duration::from_secs(timeout))
+    request_with_timeout(c, method, path, body, timeout)
 }
 
 fn request_before_deadline<T: serde::de::DeserializeOwned>(
@@ -877,7 +879,7 @@ mod connection_tests {
             let bytes = stream.read(&mut input).unwrap();
             assert!(String::from_utf8_lossy(&input[..bytes])
                 .starts_with("GET /v1/admin/accounts HTTP/1.1"));
-            thread::sleep(Duration::from_secs(6));
+            thread::sleep(Duration::from_secs(13));
         });
         let start = Instant::now();
         let result: Result<Vec<BrokerMetadata>> = request(
@@ -890,8 +892,8 @@ mod connection_tests {
             None,
         );
         assert!(result.is_err());
-        assert!(start.elapsed() >= Duration::from_secs(4));
-        assert!(start.elapsed() < Duration::from_secs(6));
+        assert!(start.elapsed() >= Duration::from_secs(11));
+        assert!(start.elapsed() < Duration::from_secs(14));
         provider.join().unwrap();
     }
 }
