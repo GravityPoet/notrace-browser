@@ -3148,17 +3148,8 @@ export default function App() {
             disabled={busy || bulkSelectionMode}
             onClick={(event) => openManageDialog("groups", event.currentTarget)}
           >
-            <Folder aria-hidden="true" size={16} />
-            <strong>管理分组</strong>
-          </button>
-          <button
-            className="workspaceTool"
-            type="button"
-            disabled={busy || bulkSelectionMode}
-            onClick={(event) => openManageDialog("marks", event.currentTarget)}
-          >
-            <Tags aria-hidden="true" size={16} />
-            <strong>管理标签</strong>
+            <Settings2 aria-hidden="true" size={16} />
+            <strong>管理</strong>
           </button>
         </div>
         <div className="topActions">
@@ -3212,6 +3203,7 @@ export default function App() {
               </IconButton>
             </div>
           </div>
+          <div className="sidebarSearchDock">{workbenchSearch}</div>
           <div className="viewSwitch" role="tablist" aria-label="账号视图">
             {([["all", "全环境", allAccounts.length], ["active", "活跃", activeAccounts.length], ["trash", "回收站", trashedAccounts.length]] as const).map(([value, label, count]) => (
               <button aria-controls={`cloak-account-${value}-panel`} className={accountView === value ? "active" : ""}
@@ -3219,6 +3211,15 @@ export default function App() {
                 aria-selected={accountView === value} tabIndex={accountView === value ? 0 : -1} key={value}
                 onClick={() => handleAccountViewChange(value)} onKeyDown={handleAccountViewTabKey}>
                 {label} <small className="rangeCount">{count}</small>
+              </button>
+            ))}
+          </div>
+          <div className="sidebarAuthFilters" aria-label="授权状态筛选">
+            {([[
+              "all", "全部", authorizationCounts.all,
+            ], ["authorized", "已授权", authorizationCounts.authorized], ["unauthorized", "未授权", authorizationCounts.unauthorized], ["reauth_required", "需重新授权", authorizationCounts.reauth_required]] as const).map(([value, label, count]) => (
+              <button key={value} className={`sidebarAuthFilter ${authorizationFilter === value ? "active" : ""} ${value === "reauth_required" ? "issue" : ""}`} type="button" aria-pressed={authorizationFilter === value} onClick={() => handleAuthorizationFilter(value)}>
+                {label}<small>{count}</small>
               </button>
             ))}
           </div>
@@ -3547,23 +3548,8 @@ export default function App() {
             browserBusy={busy || forceCloseBusy || Boolean(launchStatus && ["checking", "starting", "cancelling"].includes(launchStatus.phase))}
             onImportedAccount={handleImportedAuthorization}
             onAuthorizationNameSynced={handleAuthorizationNameSynced}
-            searchControls={workbenchSearch}
             workbenchHeader={(authorizationAction) => (
               <>
-                <div className="workbenchAuthorizationFilters" aria-label="全环境授权筛选">
-                  <span className="workbenchFilterScope" title="授权筛选覆盖所有账号，含回收站">全环境授权</span>
-                  <div className="brokerFilterTabs" role="group" aria-label="授权状态筛选">
-                    {([
-                      ["all", "全部"], ["authorized", "已授权"], ["unauthorized", "未授权"], ["reauth_required", "需重新授权"],
-                    ] as const).map(([value, label]) => (
-                      <button className={`brokerFilterTab ${authorizationFilter === value ? "active" : ""} ${value === "reauth_required" ? "issue" : ""}`} type="button" key={value}
-                        aria-pressed={authorizationFilter === value} disabled={!brokerOverview}
-                        onClick={() => handleAuthorizationFilter(value === "reauth_required" && authorizationFilter === value ? "all" : value)}>
-                        {label} <small>{authorizationCounts[value]}</small>
-                      </button>
-                    ))}
-                  </div>
-                </div>
                 {!bulkSelectionMode && <>
                   <header className="workbenchAccountHeader">
                     <div className="titleBlock">

@@ -162,8 +162,8 @@ const NATIVE_E2E_DRIVER: &str = r#"
   }));
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
   try {
-    const search = await waitFor(() => document.querySelector('input[aria-label="搜索账号"]'), '右侧共享搜索');
-    const pane = search.closest('.accountWorkbench');
+    const search = await waitFor(() => document.querySelector('.sidebar input[aria-label="搜索账号"]'), '左侧账号搜索');
+    const pane = document.querySelector('.accountWorkbench');
     const scroll = pane.querySelector('.workbenchBody');
     const bounds = pane.getBoundingClientRect();
     const searchBounds = search.getBoundingClientRect();
@@ -172,7 +172,7 @@ const NATIVE_E2E_DRIVER: &str = r#"
     }
     const hit = document.elementFromPoint(searchBounds.x + searchBounds.width / 2, searchBounds.y + searchBounds.height / 2);
     if (hit !== search) throw new Error('共享搜索被其他元素遮挡');
-    if (document.querySelectorAll('input[type="search"]').length !== 1) throw new Error('仍有重复账号搜索');
+    if (document.querySelectorAll('input[type="search"]').length !== 1 || search.closest('.accountWorkbench')) throw new Error('账号搜索未收敛到左侧导航');
     const firstTool = document.querySelector('#workbench-account-tab');
     if (!firstTool || !document.querySelector('#workbench-broker-tab')) throw new Error('两个账号页签不完整');
     const visibleRangeTabs = Array.from(document.querySelectorAll('.viewSwitch [role="tab"]'));
@@ -180,6 +180,7 @@ const NATIVE_E2E_DRIVER: &str = r#"
       throw new Error('全环境、活跃或回收站范围入口被裁切');
     }
     checks.push('renewal-pane-visible-search');
+    if (document.querySelectorAll('.sidebarAuthFilters button').length !== 4) throw new Error('授权筛选未收敛到左侧导航');
     await waitFor(() => document.querySelector('.brokerRow'), '真实 IPC 读取授权列表');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     setter.call(search, 'native-e2e-account');
@@ -582,7 +583,7 @@ const NATIVE_E2E_DRIVER: &str = r#"
     const visibleTools = Array.from(document.querySelectorAll('.workspaceTool'))
       .filter(button => button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().height > 0)
       .map(button => button.textContent.trim());
-    for (const label of ['工作区备份', '管理分组', '管理标签']) {
+    for (const label of ['工作区备份', '管理']) {
       if (!visibleTools.includes(label)) throw new Error(`首屏工具栏缺少：${label}`);
     }
     checks.push('workspace-tools-visible');
@@ -637,7 +638,11 @@ const NATIVE_E2E_DRIVER: &str = r#"
     const activeCount = () => document.querySelector('#cloak-account-active-tab .rangeCount')?.textContent.trim();
     await waitFor(() => activeCount() === '3', '标签成员元数据刷新');
     const openTagManagement = async () => {
-      (await waitFor(() => Array.from(document.querySelectorAll('.workspaceTool')).find(button => button.textContent.includes('管理标签') && !button.disabled), '标签管理入口')).click();
+      (await waitFor(() => Array.from(document.querySelectorAll('.workspaceTool')).find(button => button.textContent.trim() === '管理' && !button.disabled), '管理入口')).click();
+      const dialog = await waitFor(() => document.querySelector('[role="dialog"]'), '管理对话框');
+      const tab = Array.from(dialog.querySelectorAll('[role="tab"]')).find(button => button.textContent.trim() === '标签');
+      if (!tab) throw new Error('管理对话框缺少标签页');
+      tab.click();
       return waitFor(() => document.querySelector('[role="dialog"] [aria-label="标签管理"]'), '标签管理已打开');
     };
     setter.call(search, 'no-matching-native-account');

@@ -159,9 +159,9 @@ export function authorizationState(row: BrokerRow): BrokerAuthorizationState {
   if (row.local.state === "missing") return "never_authorized";
   return row.local.state === "reauth_required" ? "reauth_required" : "authorized";
 }
-export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false, focusedAccount = "", selectedProfileId, selectedAccount, accountVisible = true, searchControls, workbenchHeader, browserBusy = false, children, onOverviewChange, onImportedAccount, onAuthorizationNameSynced }: {
+export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false, focusedAccount = "", selectedProfileId, selectedAccount, accountVisible = true, workbenchHeader, browserBusy = false, children, onOverviewChange, onImportedAccount, onAuthorizationNameSynced }: {
   call?: AuthCall; onBusyChange?: (busy: boolean) => void; embedded?: boolean; focusedAccount?: string;
-  selectedProfileId?: string; selectedAccount?: Pick<BrokerRow, "name" | "trashed">; accountVisible?: boolean; searchControls?: ReactNode;
+  selectedProfileId?: string; selectedAccount?: Pick<BrokerRow, "name" | "trashed">; accountVisible?: boolean;
   workbenchHeader?: ReactNode | ((authorizationAction: ReactNode) => ReactNode); browserBusy?: boolean;
   children?: ReactNode; onOverviewChange?: (overview: BrokerOverview) => void;
   onImportedAccount?: (profileId: string) => void;
@@ -760,7 +760,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     : importTargets.length > 1 ? "多个 NoTrace 环境使用此邮箱，请先整理账号绑定后再导入。" : "";
   return <section className={`brokerPanel ${workbench ? "brokerPanelWorkbench" : embedded ? "brokerPanelEmbedded" : ""}`} aria-label={workbench ? "账号工作区" : "统一授权续期"}>
     <div className={`brokerPanelHeader ${embedded ? "brokerPanelHeaderEmbedded" : ""}`}>
-      {workbench ? searchControls : <div>{!embedded && <h2 id="cloak-editor-dialog-title">统一授权续期</h2>}</div>}
+      {!workbench && <div>{!embedded && <h2 id="cloak-editor-dialog-title">统一授权续期</h2>}</div>}
       <div className="brokerPanelHeaderActions">
         <button className="secondaryButton" type="button" disabled={disabled} onClick={event => { jsonTriggerRef.current = event.currentTarget; void run("import-json", importJson); }}><UploadCloud size={14} />{workbench ? "导入 JSON" : "导入/转换 JSON"}</button>
         <button className={workbench ? "iconButton" : "secondaryButton"} aria-label="读取授权状态" title="读取授权状态" type="button" disabled={disabled || readingConnection} onClick={() => void read().catch(() => {})}><RefreshCw size={14} />{!workbench && "读取状态"}</button>

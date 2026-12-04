@@ -233,7 +233,7 @@ describe("Cloak Picker dialog regressions", () => {
   it("keeps workspace tools visible without opening the management menu", () => {
     const toolLabels = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="工作区工具"] button'))
       .map((button) => button.textContent?.trim());
-    expect(toolLabels).toEqual(["工作区备份", "管理分组", "管理标签"]);
+    expect(toolLabels).toEqual(["工作区备份", "管理"]);
   });
 
   it("only adds the result count when filtering and keeps the sort control available", async () => {
@@ -269,6 +269,8 @@ describe("Cloak Picker dialog regressions", () => {
     const selectedName = header?.querySelector('h1')?.textContent;
     expect(document.querySelectorAll('input[aria-label="搜索账号"]')).toHaveLength(1);
     expect(document.querySelector('.topbar input[type="search"]')).toBeNull();
+    expect(document.querySelector('.sidebar input[aria-label="搜索账号"]')).not.toBeNull();
+    expect(document.querySelector('.sidebar input[aria-label="搜索账号"]')?.closest('.accountWorkbench')).toBeNull();
     expect(buttonWithText("账号资料").getAttribute("aria-selected")).toBe("true");
     expect(document.querySelector('[aria-label="工作区工具"]')?.textContent).not.toContain("账号详情");
     expect(document.querySelector('[aria-label="OAuth 授权"]')).toBeNull();
@@ -288,7 +290,7 @@ describe("Cloak Picker dialog regressions", () => {
     const left = document.querySelector<HTMLButtonElement>('.accountRow[data-account-name="demo-beta"]')!;
     await click(left);
     const panel = document.querySelector('[aria-label="账号工作区"]')!;
-    const search = panel.querySelector<HTMLInputElement>('input[aria-label="搜索账号"]')!;
+    const search = document.querySelector<HTMLInputElement>('.sidebar input[aria-label="搜索账号"]')!;
     expect(search.value).toBe("");
     expect(panel.querySelectorAll('.brokerRow')).toHaveLength(1);
     await inputText(search, "demo-alpha@example.com");
@@ -388,7 +390,7 @@ describe("Cloak Picker dialog regressions", () => {
     setMockBrokerAccountsForTest([remote("demo-alpha@example.com", null), remote("demo-beta", "reauth_required"), remote("demo-gamma", "recovery_required")]);
     await click(document.querySelector<HTMLButtonElement>('[aria-label="读取授权状态"]')!);
     await settle(240);
-    const filters = document.querySelector('[aria-label="全环境授权筛选"]')!;
+    const filters = document.querySelector('[aria-label="授权状态筛选"]')!;
     expect(buttonWithText("已授权", filters).textContent).toContain("1");
     expect(buttonWithText("未授权", filters).textContent).toContain("4");
     await inputText(document.querySelector<HTMLInputElement>('input[aria-label="搜索账号"]')!, "demo-alpha");
@@ -403,7 +405,7 @@ describe("Cloak Picker dialog regressions", () => {
     expect(document.querySelector('.workbenchAccountHeader h1')?.textContent).toBe("demo-beta");
     expect(mockCommandCountForTest("login_account_auth")).toBe(0);
     await click(buttonWithText("需重新授权", filters));
-    expect(document.querySelectorAll('.accountRow')).toHaveLength(5);
+    expect(document.querySelectorAll('.accountRow')).toHaveLength(2);
   });
 
   it("clears old launch state and delayed denials after closing, then launches again", async () => {
@@ -517,9 +519,10 @@ describe("Cloak Picker dialog regressions", () => {
   }
 
   async function openManageDialog(section: "管理分组" | "管理标签" = "管理分组") {
-    await click(buttonWithText(section, document.querySelector('[aria-label="工作区工具"]')!));
+    await click(buttonWithText("管理", document.querySelector('[aria-label="工作区工具"]')!));
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
+    if (section === "管理标签") await click(buttonWithText("标签", dialog as HTMLElement));
     return dialog as HTMLElement;
   }
 
@@ -584,7 +587,7 @@ describe("Cloak Picker dialog regressions", () => {
     expect(mockCommandCountForTest("list_accounts")).toBe(1);
     expect(mockCommandCountForTest("list_trashed_accounts")).toBe(1);
 
-    await click(buttonWithText("管理分组", document.querySelector('[aria-label="工作区工具"]')!));
+    await click(buttonWithText("管理", document.querySelector('[aria-label="工作区工具"]')!));
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog?.querySelector("h2")?.textContent).toBe("分组与标签");
     expect(buttonWithText("分组", dialog ?? document).getAttribute("aria-selected")).toBe("true");
@@ -1924,8 +1927,8 @@ describe("Cloak Picker dialog regressions", () => {
   it("temporarily launches a trashed account without restoring it", async () => {
     const accountSearch = document.querySelector<HTMLInputElement>('input[type="search"]');
     expect(accountSearch?.placeholder).toBe("搜索账号、分组、标签或备注");
-    expect(accountSearch?.closest(".accountWorkbench")).not.toBeNull();
-    expect(document.querySelector('.sidebar input[type="search"]')).toBeNull();
+    expect(accountSearch?.closest(".accountWorkbench")).toBeNull();
+    expect(document.querySelector('.sidebar input[type="search"]')).not.toBeNull();
 
     await click(buttonWithText("回收站"));
     await settle(120);
