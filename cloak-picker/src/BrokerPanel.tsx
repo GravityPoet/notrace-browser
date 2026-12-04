@@ -159,10 +159,10 @@ export function authorizationState(row: BrokerRow): BrokerAuthorizationState {
   if (row.local.state === "missing") return "never_authorized";
   return row.local.state === "reauth_required" ? "reauth_required" : "authorized";
 }
-export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false, focusedAccount = "", selectedProfileId, selectedAccount, accountVisible = true, workbenchHeader, browserBusy = false, children, onOverviewChange, onImportedAccount, onAuthorizationNameSynced }: {
+export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false, focusedAccount = "", selectedProfileId, selectedAccount, accountVisible = true, workbenchHeader, inlineServiceControls = false, browserBusy = false, children, onOverviewChange, onImportedAccount, onAuthorizationNameSynced }: {
   call?: AuthCall; onBusyChange?: (busy: boolean) => void; embedded?: boolean; focusedAccount?: string;
   selectedProfileId?: string; selectedAccount?: Pick<BrokerRow, "name" | "trashed">; accountVisible?: boolean;
-  workbenchHeader?: ReactNode | ((authorizationAction: ReactNode) => ReactNode); browserBusy?: boolean;
+  workbenchHeader?: ReactNode | ((authorizationAction: ReactNode, serviceControls: ReactNode) => ReactNode); inlineServiceControls?: boolean; browserBusy?: boolean;
   children?: ReactNode; onOverviewChange?: (overview: BrokerOverview) => void;
   onImportedAccount?: (profileId: string) => void;
   onAuthorizationNameSynced?: (account: AuthorizationLabel) => void;
@@ -758,26 +758,30 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     : !importAccount.has_access_token || !importAccount.has_id_token || !importAccount.email || !importAccount.account_id ? "授权文件缺少完整的账号身份或凭据，请使用完整 auth.json。"
     : importTargets.length === 0 ? `NoTrace 中找不到 ${importAccount.email}，请先新建同名账号环境。`
     : importTargets.length > 1 ? "多个 NoTrace 环境使用此邮箱，请先整理账号绑定后再导入。" : "";
+  const serviceControls = <div className="brokerPanelHeaderActions">
+    <button className="secondaryButton" type="button" disabled={disabled} onClick={event => { jsonTriggerRef.current = event.currentTarget; void run("import-json", importJson); }}><UploadCloud size={14} />{workbench ? "导入 JSON" : "导入/转换 JSON"}</button>
+    <button className={workbench ? "iconButton" : "secondaryButton"} aria-label="读取授权状态" title="读取授权状态" type="button" disabled={disabled || readingConnection} onClick={() => void read().catch(() => {})}><RefreshCw size={14} />{!workbench && "读取状态"}</button>
+    {workbench && <button ref={connectionTrigger} className={`brokerServiceButton ${brokerConnected ? "connected" : "disconnected"}`} type="button"
+      title={overview?.configured ? "查看连接详情" : serviceLabel} aria-controls={connectionDetailsOpen ? connectionDetailsId : undefined}
+      aria-expanded={connectionDetailsOpen} disabled={disabled || !overview?.configured || editing}
+      onClick={() => setConnectionDetailsOpen(current => !current)}>
+      <span className="brokerAuthDot" aria-hidden="true" />{serviceLabel}{overview?.configured && <ChevronDown size={12} aria-hidden="true" />}
+    </button>}
+  </div>;
+  const connectionDetails = workbench && connectionDetailsOpen && !editing && overview?.configured ? <section id={connectionDetailsId} className="brokerConnectionDetails" aria-label="续期服务连接详情">
+    <span><small>连接地址</small><strong title={overview.endpoint ?? undefined}>{overview.endpoint ?? "未配置"}</strong></span>
+    <span><small>管理密钥</small><strong>已安全保存 · 不回显</strong></span>
+    <button className="textButton brokerConnectionChange" type="button" disabled={disabled} onClick={openConnectionEditor}>更换连接</button>
+  </section> : null;
+  const useInlineServiceControls = workbench && inlineServiceControls && typeof workbenchHeader === "function";
   return <section className={`brokerPanel ${workbench ? "brokerPanelWorkbench" : embedded ? "brokerPanelEmbedded" : ""}`} aria-label={workbench ? "账号工作区" : "统一授权续期"}>
-    <div className={`brokerPanelHeader ${embedded ? "brokerPanelHeaderEmbedded" : ""}`}>
+    {!useInlineServiceControls && <div className={`brokerPanelHeader ${embedded ? "brokerPanelHeaderEmbedded" : ""}`}>
       {!workbench && <div>{!embedded && <h2 id="cloak-editor-dialog-title">统一授权续期</h2>}</div>}
-      <div className="brokerPanelHeaderActions">
-        <button className="secondaryButton" type="button" disabled={disabled} onClick={event => { jsonTriggerRef.current = event.currentTarget; void run("import-json", importJson); }}><UploadCloud size={14} />{workbench ? "导入 JSON" : "导入/转换 JSON"}</button>
-        <button className={workbench ? "iconButton" : "secondaryButton"} aria-label="读取授权状态" title="读取授权状态" type="button" disabled={disabled || readingConnection} onClick={() => void read().catch(() => {})}><RefreshCw size={14} />{!workbench && "读取状态"}</button>
-        {workbench && <button ref={connectionTrigger} className={`brokerServiceButton ${brokerConnected ? "connected" : "disconnected"}`} type="button"
-          title={overview?.configured ? "查看连接详情" : serviceLabel} aria-controls={connectionDetailsOpen ? connectionDetailsId : undefined}
-          aria-expanded={connectionDetailsOpen} disabled={disabled || !overview?.configured || editing}
-          onClick={() => setConnectionDetailsOpen(current => !current)}>
-          <span className="brokerAuthDot" aria-hidden="true" />{serviceLabel}{overview?.configured && <ChevronDown size={12} aria-hidden="true" />}
-        </button>}
-      </div>
-    </div>
-    {workbench && connectionDetailsOpen && !editing && overview?.configured && <section id={connectionDetailsId} className="brokerConnectionDetails" aria-label="续期服务连接详情">
-      <span><small>连接地址</small><strong title={overview.endpoint ?? undefined}>{overview.endpoint ?? "未配置"}</strong></span>
-      <span><small>管理密钥</small><strong>已安全保存 · 不回显</strong></span>
-      <button className="textButton brokerConnectionChange" type="button" disabled={disabled} onClick={openConnectionEditor}>更换连接</button>
-    </section>}
-    {workbench && (typeof workbenchHeader === "function" ? workbenchHeader(headerAuthorization) : workbenchHeader)}
+      {serviceControls}
+    </div>}
+    {!useInlineServiceControls && connectionDetails}
+    {workbench && (typeof workbenchHeader === "function" ? workbenchHeader(headerAuthorization, serviceControls) : workbenchHeader)}
+    {useInlineServiceControls && connectionDetails}
     <div className={workbench ? "workbenchBody" : "brokerPanelBody"}>
     {overview?.configured && !editing && (!workbench || !brokerConnected) && <div className={`brokerConnectionStatus ${brokerConnected ? "connected" : "disconnected"}`}>
       <div className="brokerConnectionStatusCopy" role="status">

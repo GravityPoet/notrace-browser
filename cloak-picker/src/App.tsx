@@ -3550,7 +3550,8 @@ export default function App() {
             browserBusy={busy || forceCloseBusy || Boolean(launchStatus && ["checking", "starting", "cancelling"].includes(launchStatus.phase))}
             onImportedAccount={handleImportedAuthorization}
             onAuthorizationNameSynced={handleAuthorizationNameSynced}
-            workbenchHeader={(authorizationAction) => (
+            inlineServiceControls={!bulkSelectionMode}
+            workbenchHeader={(authorizationAction, serviceControls) => (
               <>
                 {!bulkSelectionMode && <>
                   <header className="workbenchAccountHeader">
@@ -3573,16 +3574,19 @@ export default function App() {
                       {selected?.trashed && <button className="secondaryButton" type="button" disabled={busy || brokerBusy} title="恢复到活跃列表，保留浏览器环境" onClick={() => void restoreAccount(selected)}><ArchiveRestore size={15} />恢复</button>}
                     </div>
                   </header>
-                  <div className="rightPaneTabs" role="tablist" aria-label="当前账号工作区">
-                    {([["broker", "授权与续期"], ["account", "账号资料"]] as const).map(([value, label]) => (
-                      <button type="button" role="tab" className={`rightPaneTab ${rightPaneMode === value ? "active" : ""}`} key={value}
-                        id={`workbench-${value}-tab`} data-tab-value={value} aria-selected={rightPaneMode === value}
-                        aria-controls={value === "broker" ? "workbench-authorization" : "workbench-details"} tabIndex={rightPaneMode === value ? 0 : -1}
-                        onClick={() => setRightPaneMode(value)}
-                        onKeyDown={event => moveRovingTabFocus(event, ["broker", "account"], rightPaneMode, setRightPaneMode)}>
-                        {value === "broker" ? <KeyRound size={14} /> : <Settings2 size={14} />}{label}
-                      </button>
-                    ))}
+                  <div className="workbenchTabBar">
+                    <div className="rightPaneTabs" role="tablist" aria-label="当前账号工作区">
+                      {([["broker", "授权与续期"], ["account", "账号资料"]] as const).map(([value, label]) => (
+                        <button type="button" role="tab" className={`rightPaneTab ${rightPaneMode === value ? "active" : ""}`} key={value}
+                          id={`workbench-${value}-tab`} data-tab-value={value} aria-selected={rightPaneMode === value}
+                          aria-controls={value === "broker" ? "workbench-authorization" : "workbench-details"} tabIndex={rightPaneMode === value ? 0 : -1}
+                          onClick={() => setRightPaneMode(value)}
+                          onKeyDown={event => moveRovingTabFocus(event, ["broker", "account"], rightPaneMode, setRightPaneMode)}>
+                          {value === "broker" ? <KeyRound size={14} /> : <Settings2 size={14} />}{label}
+                        </button>
+                      ))}
+                    </div>
+                    {serviceControls}
                   </div>
                 </>}
               </>

@@ -279,6 +279,9 @@ describe("Cloak Picker dialog regressions", () => {
     ]);
     expect(document.querySelector('.sidebar input[aria-label="搜索账号"]')).toBeNull();
     expect(document.querySelector('.globalSearchDock input[aria-label="搜索账号"]')?.closest('.accountWorkbench')).toBeNull();
+    expect(document.querySelector('.accountWorkbench .brokerPanelHeader')).toBeNull();
+    expect(document.querySelector('.workbenchTabBar .brokerPanelHeaderActions')).not.toBeNull();
+    expect(document.querySelector('.workbenchTabBar button[aria-label="读取授权状态"]')).not.toBeNull();
     expect(buttonWithText("账号资料").getAttribute("aria-selected")).toBe("true");
     expect(document.querySelector('[aria-label="工作区工具"]')?.textContent).not.toContain("账号详情");
     expect(document.querySelector('[aria-label="OAuth 授权"]')).toBeNull();

@@ -233,6 +233,22 @@ const NATIVE_E2E_DRIVER: &str = r#"
     };
     const firstTool = document.querySelector('#workbench-account-tab');
     if (!firstTool || !document.querySelector('#workbench-broker-tab')) throw new Error('两个账号页签不完整');
+    const accountHeader = pane.querySelector('.workbenchAccountHeader');
+    const tabBar = pane.querySelector('.workbenchTabBar');
+    const serviceRefreshBtn = tabBar?.querySelector('button[aria-label="读取授权状态"]');
+    if (!accountHeader || !tabBar || !serviceRefreshBtn || pane.querySelector('.brokerPanelHeader')) {
+      throw new Error('右侧工作区顶部未收拢为账号头部与页签工具栏');
+    }
+    const paneRect = pane.getBoundingClientRect();
+    const accountHeaderRect = accountHeader.getBoundingClientRect();
+    const tabBarRect = tabBar.getBoundingClientRect();
+    const refreshRect = serviceRefreshBtn.getBoundingClientRect();
+    if (accountHeaderRect.top - paneRect.top > 4
+        || accountHeaderRect.bottom > tabBarRect.top + 1
+        || refreshRect.right > tabBarRect.right + 1
+        || !serviceRefreshBtn.contains(document.elementFromPoint(refreshRect.left + refreshRect.width / 2, refreshRect.top + refreshRect.height / 2))) {
+      throw new Error('右侧账号头部顶部留白过多或页签工具栏被裁切遮挡');
+    }
     const visibleRangeTabs = Array.from(document.querySelectorAll('.viewSwitch [role="tab"]'));
     if (visibleRangeTabs.length !== 3 || visibleRangeTabs.some(tab => tab.getBoundingClientRect().bottom > tab.parentElement.getBoundingClientRect().bottom + 1)) {
       throw new Error('全环境、活跃或回收站范围入口被裁切');
