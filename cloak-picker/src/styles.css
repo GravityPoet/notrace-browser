@@ -78,20 +78,38 @@ summary:focus-visible {
 }
 
 .topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 460px) minmax(0, 1fr);
+  grid-template-areas: "leading search actions";
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.topbarLeading {
+  grid-area: leading;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
-  flex: 0 1 200px;
+  flex: 0 0 auto;
   min-width: 0;
-  gap: 11px;
+  gap: 10px;
 }
+
+.globalSearchDock {
+  grid-area: search;
+  width: 100%;
+  min-width: 0;
+  justify-self: center;
+}
+.globalSearchDock .accountSearch { width: 100%; max-width: none; }
+.globalSearchDock .accountSearchField { height: 32px; border-radius: 8px; }
 
 .brand div {
   display: grid;
@@ -136,16 +154,24 @@ summary:focus-visible {
 }
 
 .topActions {
+  grid-area: actions;
+  justify-self: end;
   justify-content: flex-end;
   flex: 0 0 auto;
+  min-width: 0;
+}
+
+.topActions button {
+  white-space: nowrap;
 }
 
 .workspaceToolbarActions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .workspaceTool {
@@ -218,10 +244,11 @@ summary:focus-visible {
 }
 
 .sidebar {
-  display: grid;
-  grid-template-rows: auto auto 42px auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background: rgba(245, 245, 247, 0.74);
   backdrop-filter: saturate(180%) blur(24px);
 }
@@ -264,14 +291,15 @@ summary:focus-visible {
 .sidebarHeader {
   position: relative;
   z-index: 5;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 2px 6px;
+  gap: 4px 6px;
   min-height: 44px;
   min-width: 0;
-  padding: 0 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--text);
   font-size: 13px;
@@ -287,9 +315,6 @@ summary:focus-visible {
 }
 
 .sidebarTitle { display: flex; align-items: baseline; gap: 6px; }
-.sidebarSearchDock { padding: 6px 10px 4px; }
-.sidebarSearchDock .accountSearch { width: 100%; max-width: none; }
-.sidebarSearchDock .accountSearchField { height: 30px; border-radius: 7px; padding-left: 8px; }
 .workspaceTool > span { display: none; }
 
 .sidebarHeader .iconButton {
@@ -378,6 +403,7 @@ summary:focus-visible {
 }
 
 .viewSwitch {
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
@@ -393,15 +419,17 @@ summary:focus-visible {
   align-items: center;
   justify-content: center;
   min-width: 0;
-  height: 28px;
+  min-height: 28px;
   border: 1px solid transparent;
   border-radius: 980px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  padding: 0 6px;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.12px;
+  white-space: nowrap;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -417,8 +445,33 @@ summary:focus-visible {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
-.sidebarAuthFilters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 4px 10px 6px; border-bottom: 1px solid var(--border); }
-.sidebarAuthFilter { min-width: 0; min-height: 27px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.sidebarAuthFilters {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.sidebarAuthFilter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 0 auto;
+  min-width: 0;
+  min-height: 27px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
 .sidebarAuthFilter small { margin-left: 3px; color: inherit; font-size: 9px; font-variant-numeric: tabular-nums; opacity: .75; }
 .sidebarAuthFilter:hover { background: var(--surface); color: var(--text); }
 .sidebarAuthFilter.active { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
@@ -582,6 +635,7 @@ summary:focus-visible {
 }
 
 .groupFilter {
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   gap: 6px;
@@ -590,6 +644,7 @@ summary:focus-visible {
   max-height: 112px;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: rgba(245, 245, 247, 0.56);
@@ -786,8 +841,10 @@ summary:focus-visible {
 }
 
 .accountList {
+  flex: 1 1 0;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 6px 0;
 }
 
@@ -4000,6 +4057,21 @@ button:disabled {
   }
 }
 
+@media (max-width: 1140px) {
+  .topbar {
+    grid-template-areas:
+      "leading actions"
+      "search search";
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .globalSearchDock {
+    max-width: 560px;
+  }
+}
+
 @media (max-width: 820px) {
   body {
     min-width: 0;
@@ -4012,24 +4084,20 @@ button:disabled {
     overflow: auto;
   }
 
-  .topbar {
-    display: grid;
-    grid-template-areas: "brand tools actions";
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
+  .topbarLeading {
+    flex-wrap: wrap;
     gap: 8px 10px;
   }
 
   .brand {
-    grid-area: brand;
-    flex: 0 1 auto;
     max-width: 100%;
   }
 
-  .workspaceToolbarActions { grid-area: tools; justify-content: flex-start; }
+  .globalSearchDock {
+    max-width: none;
+  }
 
   .topActions {
-    grid-area: actions;
     min-width: 0;
   }
 
@@ -4112,13 +4180,26 @@ button:disabled {
   }
 }
 
+@media (max-width: 680px) {
+  .topbar {
+    grid-template-areas:
+      "leading"
+      "actions"
+      "search";
+    grid-template-columns: 1fr;
+    gap: 7px 8px;
+  }
+
+  .topActions {
+    justify-self: start;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 620px) {
   .shell {
     padding: 8px;
-  }
-
-  .topbar {
-    gap: 7px 8px;
   }
 
   .browserProcessCount {
@@ -4129,10 +4210,9 @@ button:disabled {
     padding-inline: 8px;
   }
 
-  .topbar { grid-template-areas: "brand brand" "tools tools" "actions actions"; grid-template-columns: 1fr; }
-  .topActions { justify-content: flex-start; }
-  .workspace { overflow: auto; grid-template-rows: minmax(240px, 38%) minmax(460px, 1fr); }
+  .workspace { overflow: auto; grid-template-rows: minmax(340px, 46%) minmax(460px, 1fr); }
   .sidebar { min-height: 0; }
+  .groupFilter { max-height: 70px; }
   .workbenchAuthorizationFilters .brokerFilterTabs { flex-wrap: wrap; }
   .workbenchAuthorizationFilters .brokerFilterTab { flex: 0 1 auto; }
   .workbenchAccountHeader .accountNameHeading { font-size: 16px; }
@@ -4143,6 +4223,9 @@ button:disabled {
   .workspace { grid-template-columns: minmax(220px, 32%) 8px minmax(0, 1fr); }
   .paneResizer { display: block; }
   .sidebar { min-height: 0; border-bottom: 0; }
+  .viewSwitch { padding: 6px 8px; gap: 2px; }
+  .viewSwitch button { padding: 0 4px; font-size: 11px; }
+  .viewSwitch .rangeCount { font-size: 9px; margin-left: 2px; }
   .brokerWorkspacePaneHeader { min-height: 64px; padding: 10px 14px; }
   .brokerPanelEmbedded { padding: 12px; }
   .brokerPanelEmbedded .brokerListToolbar { gap: 8px; padding: 10px 0; margin: 8px 0; }

@@ -162,30 +162,99 @@ const NATIVE_E2E_DRIVER: &str = r#"
   }));
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
   try {
-    const search = await waitFor(() => document.querySelector('.sidebar input[aria-label="搜索账号"]'), '左侧账号搜索');
+    const search = await waitFor(() => document.querySelector('.globalSearchDock input[aria-label="搜索账号"]'), '全局账号搜索');
+    const topbar = document.querySelector('.topbar');
+    const workspace = document.querySelector('.workspace');
     const pane = document.querySelector('.accountWorkbench');
     const scroll = pane.querySelector('.workbenchBody');
-    const bounds = pane.getBoundingClientRect();
+    const topbarBounds = topbar.getBoundingClientRect();
+    const workspaceBounds = workspace.getBoundingClientRect();
+    const searchDockBounds = search.closest('.globalSearchDock').getBoundingClientRect();
     const searchBounds = search.getBoundingClientRect();
-    if (scroll.getBoundingClientRect().height < 150 || searchBounds.bottom > bounds.bottom || searchBounds.top < bounds.top) {
-      throw new Error('账号工作区被裁切');
+    if (scroll.getBoundingClientRect().height < 150
+        || searchBounds.top < topbarBounds.top - 1
+        || searchBounds.bottom > topbarBounds.bottom + 1
+        || searchBounds.bottom > workspaceBounds.top + 1) {
+      throw new Error('全局搜索未位于顶部工具栏或工作区被裁切');
+    }
+    if (window.innerWidth > 680) {
+      const topbarCenter = topbarBounds.left + topbarBounds.width / 2;
+      const searchCenter = searchDockBounds.left + searchDockBounds.width / 2;
+      if (Math.abs(searchCenter - topbarCenter) > 20) {
+        throw new Error('全局搜索未居中位于顶栏中间上方');
+      }
+    }
+    if (window.innerWidth > 1140) {
+      const leadingBounds = topbar.querySelector('.topbarLeading').getBoundingClientRect();
+      const actionsBounds = topbar.querySelector('.topActions').getBoundingClientRect();
+      if (leadingBounds.right > searchDockBounds.left + 1
+          || searchDockBounds.right > actionsBounds.left + 1) {
+        throw new Error('全局搜索与两侧工具发生重叠');
+      }
     }
     const hit = document.elementFromPoint(searchBounds.x + searchBounds.width / 2, searchBounds.y + searchBounds.height / 2);
     if (hit !== search) throw new Error('共享搜索被其他元素遮挡');
-    if (document.querySelectorAll('input[type="search"]').length !== 1 || search.closest('.accountWorkbench')) throw new Error('账号搜索未收敛到左侧导航');
+    if (document.querySelectorAll('input[type="search"]').length !== 1 || search.closest('.accountWorkbench') || search.closest('.sidebar')) throw new Error('账号搜索未收敛到全局工具栏');
+    const assertSidebarGeometry = (stage) => {
+      const headerEl = document.querySelector('.sidebarHeader');
+      const viewSwitchEl = document.querySelector('.viewSwitch');
+      const authFiltersEl = document.querySelector('.sidebarAuthFilters');
+      const groupFilterEl = document.querySelector('.groupFilter');
+      const listEl = document.querySelector('.accountList');
+      const rHeader = headerEl.getBoundingClientRect();
+      const rView = viewSwitchEl.getBoundingClientRect();
+      const rAuth = authFiltersEl.getBoundingClientRect();
+      const rGroup = groupFilterEl.getBoundingClientRect();
+      const rList = listEl.getBoundingClientRect();
+      if (rHeader.height < 36 || rView.height < 32 || rAuth.height < 28 || rGroup.height < 28 || rList.height < 120) {
+        throw new Error(`左侧栏分区高度异常 (${stage})`);
+      }
+      if (rHeader.bottom > rView.top + 1
+          || rView.bottom > rAuth.top + 1
+          || rAuth.bottom > rGroup.top + 1
+          || rGroup.bottom > rList.top + 1) {
+        throw new Error(`左侧栏分区发生层级覆盖 (${stage})`);
+      }
+      const firstGroupBtn = groupFilterEl.querySelector('.groupFilterSelect');
+      if (firstGroupBtn) {
+        const gb = firstGroupBtn.getBoundingClientRect();
+        const groupHit = document.elementFromPoint(gb.left + gb.width / 2, gb.top + gb.height / 2);
+        if (!firstGroupBtn.contains(groupHit)) {
+          throw new Error(`左侧分组筛选按钮被遮挡 (${stage})`);
+        }
+      }
+      const firstRow = listEl.querySelector('.accountRow');
+      if (firstRow) {
+        const rb = firstRow.getBoundingClientRect();
+        if (rb.top < rList.top - 1 || rb.top - rList.top > 96) {
+          throw new Error(`账号列表首行位置异常偏移 (${stage}: offset=${Math.round(rb.top - rList.top)})`);
+        }
+      }
+    };
     const firstTool = document.querySelector('#workbench-account-tab');
     if (!firstTool || !document.querySelector('#workbench-broker-tab')) throw new Error('两个账号页签不完整');
     const visibleRangeTabs = Array.from(document.querySelectorAll('.viewSwitch [role="tab"]'));
-    if (visibleRangeTabs.length !== 3 || visibleRangeTabs.some(tab => tab.getBoundingClientRect().bottom > tab.parentElement.getBoundingClientRect().bottom)) {
+    if (visibleRangeTabs.length !== 3 || visibleRangeTabs.some(tab => tab.getBoundingClientRect().bottom > tab.parentElement.getBoundingClientRect().bottom + 1)) {
       throw new Error('全环境、活跃或回收站范围入口被裁切');
     }
+    const authFilterButtons = Array.from(document.querySelectorAll('.sidebarAuthFilters button'));
+    if (authFilterButtons.length !== 4) throw new Error('授权筛选未收敛到左侧导航');
+    const authContainerRect = document.querySelector('.sidebarAuthFilters').getBoundingClientRect();
+    if (authFilterButtons.some(btn => {
+      const b = btn.getBoundingClientRect();
+      return b.right > authContainerRect.right + 1 || b.bottom > authContainerRect.bottom + 1 || btn.scrollWidth > btn.clientWidth + 1;
+    })) {
+      throw new Error('授权筛选按钮被裁切或截断');
+    }
+    assertSidebarGeometry('initial');
     checks.push('renewal-pane-visible-search');
-    if (document.querySelectorAll('.sidebarAuthFilters button').length !== 4) throw new Error('授权筛选未收敛到左侧导航');
+    checks.push('sidebar-layout-no-overlap');
     await waitFor(() => document.querySelector('.brokerRow'), '真实 IPC 读取授权列表');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     setter.call(search, 'native-e2e-account');
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await waitFor(() => document.querySelectorAll('.brokerRow').length === 1 && pane.querySelector('h1')?.textContent === 'native-e2e-account', '搜索精确账号');
+    assertSidebarGeometry('single-search-result');
     const authorize = pane.querySelector('.workbenchPrimaryActions .authorizationButton')
       || Array.from(document.querySelectorAll('.brokerRow button')).find(e => e.textContent.trim() === '授权并纳管')
       || Array.from(document.querySelectorAll('.brokerRow button')).find(e => e.textContent.trim() === '重新授权并纳管');

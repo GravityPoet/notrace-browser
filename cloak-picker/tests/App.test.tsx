@@ -268,9 +268,17 @@ describe("Cloak Picker dialog regressions", () => {
     const header = document.querySelector('.workbenchAccountHeader');
     const selectedName = header?.querySelector('h1')?.textContent;
     expect(document.querySelectorAll('input[aria-label="搜索账号"]')).toHaveLength(1);
-    expect(document.querySelector('.topbar input[type="search"]')).toBeNull();
-    expect(document.querySelector('.sidebar input[aria-label="搜索账号"]')).not.toBeNull();
-    expect(document.querySelector('.sidebar input[aria-label="搜索账号"]')?.closest('.accountWorkbench')).toBeNull();
+    expect(document.querySelector('.topbar input[type="search"]')).not.toBeNull();
+    expect(document.querySelector('.topbar > .topbarLeading')).not.toBeNull();
+    expect(document.querySelector('.topbar > .globalSearchDock input[aria-label="搜索账号"]')).not.toBeNull();
+    expect(document.querySelector('.topbar > .topActions')).not.toBeNull();
+    expect(Array.from(document.querySelector('.topbar')?.children ?? []).map((el) => el.className)).toEqual([
+      "topbarLeading",
+      "globalSearchDock",
+      "topActions",
+    ]);
+    expect(document.querySelector('.sidebar input[aria-label="搜索账号"]')).toBeNull();
+    expect(document.querySelector('.globalSearchDock input[aria-label="搜索账号"]')?.closest('.accountWorkbench')).toBeNull();
     expect(buttonWithText("账号资料").getAttribute("aria-selected")).toBe("true");
     expect(document.querySelector('[aria-label="工作区工具"]')?.textContent).not.toContain("账号详情");
     expect(document.querySelector('[aria-label="OAuth 授权"]')).toBeNull();
@@ -290,7 +298,7 @@ describe("Cloak Picker dialog regressions", () => {
     const left = document.querySelector<HTMLButtonElement>('.accountRow[data-account-name="demo-beta"]')!;
     await click(left);
     const panel = document.querySelector('[aria-label="账号工作区"]')!;
-    const search = document.querySelector<HTMLInputElement>('.sidebar input[aria-label="搜索账号"]')!;
+    const search = document.querySelector<HTMLInputElement>('.globalSearchDock input[aria-label="搜索账号"]')!;
     expect(search.value).toBe("");
     expect(panel.querySelectorAll('.brokerRow')).toHaveLength(1);
     await inputText(search, "demo-alpha@example.com");
@@ -1928,7 +1936,7 @@ describe("Cloak Picker dialog regressions", () => {
     const accountSearch = document.querySelector<HTMLInputElement>('input[type="search"]');
     expect(accountSearch?.placeholder).toBe("搜索账号、分组、标签或备注");
     expect(accountSearch?.closest(".accountWorkbench")).toBeNull();
-    expect(document.querySelector('.sidebar input[type="search"]')).not.toBeNull();
+    expect(document.querySelector('.globalSearchDock input[type="search"]')).not.toBeNull();
 
     await click(buttonWithText("回收站"));
     await settle(120);

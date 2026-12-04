@@ -3128,30 +3128,33 @@ export default function App() {
   return (
     <main className={`shell ${draggingAccountName ? "accountDragging" : ""} ${draggingGroupLabel ? "groupDragging" : ""}`}>
       <header className="topbar">
-        <div className="brand">
-          <span className="mark" aria-hidden="true" />
-          <strong>账号工作区</strong>
+        <div className="topbarLeading">
+          <div className="brand">
+            <span className="mark" aria-hidden="true" />
+            <strong>账号工作区</strong>
+          </div>
+          <div className="workspaceToolbarActions" role="group" aria-label="工作区工具">
+            <button
+              className="workspaceTool"
+              type="button"
+              disabled={busy}
+              onClick={(event) => openWorkspaceDialog(event.currentTarget)}
+            >
+              <ArchiveRestore aria-hidden="true" size={16} />
+              <strong>工作区备份</strong>
+            </button>
+            <button
+              className="workspaceTool"
+              type="button"
+              disabled={busy || bulkSelectionMode}
+              onClick={(event) => openManageDialog("groups", event.currentTarget)}
+            >
+              <Settings2 aria-hidden="true" size={16} />
+              <strong>管理</strong>
+            </button>
+          </div>
         </div>
-        <div className="workspaceToolbarActions" role="group" aria-label="工作区工具">
-          <button
-            className="workspaceTool"
-            type="button"
-            disabled={busy}
-            onClick={(event) => openWorkspaceDialog(event.currentTarget)}
-          >
-            <ArchiveRestore aria-hidden="true" size={16} />
-            <strong>工作区备份</strong>
-          </button>
-          <button
-            className="workspaceTool"
-            type="button"
-            disabled={busy || bulkSelectionMode}
-            onClick={(event) => openManageDialog("groups", event.currentTarget)}
-          >
-            <Settings2 aria-hidden="true" size={16} />
-            <strong>管理</strong>
-          </button>
-        </div>
+        <div className="globalSearchDock">{workbenchSearch}</div>
         <div className="topActions">
           <span className="browserProcessCount" title="按进程统计；关闭窗口后后台进程仍可能短暂保留">
             {browserStatus ? `运行中 ${browserStatus.browser_count}${browserStatus.helper_count > 0 ? ` · 后台 ${browserStatus.helper_count}` : ""}` : "运行状态未知"}
@@ -3203,7 +3206,6 @@ export default function App() {
               </IconButton>
             </div>
           </div>
-          <div className="sidebarSearchDock">{workbenchSearch}</div>
           <div className="viewSwitch" role="tablist" aria-label="账号视图">
             {([["all", "全环境", allAccounts.length], ["active", "活跃", activeAccounts.length], ["trash", "回收站", trashedAccounts.length]] as const).map(([value, label, count]) => (
               <button aria-controls={`cloak-account-${value}-panel`} className={accountView === value ? "active" : ""}
