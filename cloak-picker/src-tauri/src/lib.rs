@@ -9,7 +9,8 @@ use cloak_core::{
     broker_quota_snapshot as core_broker_quota_snapshot,
     broker_refresh_account as core_broker_refresh_account,
     broker_reset_identity as core_broker_reset_identity, broker_set_cpa as core_broker_set_cpa,
-    build_launch_plan, create_account_with_group as core_create_account_with_group,
+    build_launch_plan, close_account_browser_and_rename as core_close_account_browser_and_rename,
+    create_account_with_group as core_create_account_with_group,
     delete_account as core_delete_account,
     export_workspace_with_picker_state_and_cancellation as core_export_workspace,
     import_workspace_with_cancellation as core_import_workspace, is_keyed_browser_binary,
@@ -25,7 +26,8 @@ use cloak_core::{
     set_auth_authority as core_set_auth_authority,
     set_auth_auto_refresh as core_set_auth_auto_refresh, set_group as core_set_group,
     set_mark as core_set_mark, set_note as core_set_note, set_proxy as core_set_proxy,
-    set_region as core_set_region, toggle_locale as core_toggle_locale, Account, AuthAuthority,
+    set_region as core_set_region, toggle_locale as core_toggle_locale,
+    validate_rename_account as core_validate_rename_account, Account, AuthAuthority,
     AuthLoginProgress, AuthRefreshSummary, AuthStatus, BrokerCockpitImportSummary,
     BrokerIdentityResetSummary, BrokerJsonImportPreview, BrokerJsonImportSummary,
     BrokerJsonTransferSummary, BrokerMetadata, BrokerOverview, CloakConfig, CodexQuotaResetResult,
@@ -33,7 +35,7 @@ use cloak_core::{
     PrivacyConfirmation, SeatUsage, WorkspaceExportSummary, WorkspaceImportMapping,
     WorkspaceImportPreview, WorkspaceImportSummary, WorkspacePickerState,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -176,6 +178,7 @@ struct PickerInstanceGuard {
 #[derive(Clone, Default)]
 struct LaunchCancellationRegistry {
     active: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    closing_accounts: Arc<Mutex<HashSet<String>>>,
     closing_all: Arc<AtomicBool>,
 }
 
@@ -184,6 +187,19 @@ struct BrowserCloseGuard(LaunchCancellationRegistry);
 impl Drop for BrowserCloseGuard {
     fn drop(&mut self) {
         self.0.closing_all.store(false, Ordering::Release);
+    }
+}
+
+struct AccountCloseGuard {
+    registry: LaunchCancellationRegistry,
+    name: String,
+}
+
+impl Drop for AccountCloseGuard {
+    fn drop(&mut self) {
+        if let Ok(mut closing) = self.registry.closing_accounts.lock() {
+            closing.remove(&self.name);
+        }
     }
 }
 
@@ -309,12 +325,19 @@ impl WorkspaceCancellationRegistry {
 
 impl LaunchCancellationRegistry {
     fn begin(&self, name: &str) -> Result<Arc<AtomicBool>, String> {
+        let closing = self
+            .closing_accounts
+            .lock()
+            .map_err(|_| "启动取消状态已损坏".to_string())?;
         let mut active = self
             .active
             .lock()
             .map_err(|_| "启动取消状态已损坏".to_string())?;
         if self.closing_all.load(Ordering::Acquire) {
             return Err("正在关闭所有浏览器，请完成后再启动".to_string());
+        }
+        if closing.contains(name) {
+            return Err(format!("正在关闭账号「{name}」的窗口，请完成后再启动"));
         }
         if let Some(previous) = active.remove(name) {
             previous.store(true, Ordering::Release);
@@ -375,6 +398,48 @@ impl LaunchCancellationRegistry {
             }
             if std::time::Instant::now() >= deadline {
                 return Err("启动任务尚未停止，请稍后再次关闭".to_string());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn begin_close_account(&self, name: &str) -> Result<AccountCloseGuard, String> {
+        let mut closing = self
+            .closing_accounts
+            .lock()
+            .map_err(|_| "启动取消状态已损坏".to_string())?;
+        let active = self
+            .active
+            .lock()
+            .map_err(|_| "启动取消状态已损坏".to_string())?;
+        if self.closing_all.load(Ordering::Acquire) {
+            return Err("正在关闭所有浏览器，请完成后再重命名".to_string());
+        }
+        if !closing.insert(name.to_string()) {
+            return Err("正在关闭该账号窗口并重命名，请稍候".to_string());
+        }
+        if let Some(flag) = active.get(name) {
+            flag.store(true, Ordering::Release);
+        }
+        Ok(AccountCloseGuard {
+            registry: self.clone(),
+            name: name.to_string(),
+        })
+    }
+
+    fn wait_for_account_launch_to_stop(&self, name: &str) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if !self
+                .active
+                .lock()
+                .map_err(|_| "启动取消状态已损坏".to_string())?
+                .contains_key(name)
+            {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("该账号的启动任务尚未停止，请稍后重试".to_string());
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -670,6 +735,34 @@ async fn create_account(name: String, group: Option<String>) -> Result<Account, 
 async fn rename_account(old_name: String, new_name: String) -> Result<Account, String> {
     run_blocking(move || {
         core_rename_account(&config()?, &old_name, &new_name).map_err(|err| err.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn close_account_browser_and_rename(
+    old_name: String,
+    new_name: String,
+    cancellations: State<'_, LaunchCancellationRegistry>,
+    auth_cancellations: State<'_, AuthCancellationRegistry>,
+) -> Result<Account, String> {
+    if auth_cancellations
+        .status()?
+        .is_some_and(|status| status.account == old_name)
+    {
+        return Err(
+            "该账号正在进行 ChatGPT 授权，请先完成或取消授权后再关闭窗口并重命名。".to_string(),
+        );
+    }
+    let launch_registry = cancellations.inner().clone();
+    run_blocking(move || {
+        let config = config()?;
+        core_validate_rename_account(&config, &old_name, &new_name)
+            .map_err(|err| err.to_string())?;
+        let _guard = launch_registry.begin_close_account(&old_name)?;
+        launch_registry.wait_for_account_launch_to_stop(&old_name)?;
+        core_close_account_browser_and_rename(&config, &old_name, &new_name)
+            .map_err(|err| err.to_string())
     })
     .await
 }
@@ -1459,6 +1552,7 @@ pub fn run() {
             cancel_workspace_operation,
             create_account,
             rename_account,
+            close_account_browser_and_rename,
             sync_authorization_name,
             delete_account,
             permanently_delete_account,
@@ -1702,6 +1796,22 @@ mod tests {
         registry.wait_for_launches_to_stop().unwrap();
         drop(guard);
         assert!(registry.begin("three").is_ok());
+    }
+
+    #[test]
+    fn close_account_cancels_and_blocks_only_that_account_while_others_continue() {
+        let registry = LaunchCancellationRegistry::default();
+        let target = registry.begin("target").unwrap();
+        let other = registry.begin("other").unwrap();
+        let guard = registry.begin_close_account("target").unwrap();
+        assert!(target.load(Ordering::Acquire));
+        assert!(!other.load(Ordering::Acquire));
+        assert!(registry.begin("target").is_err());
+        assert!(registry.begin("third").is_ok());
+        registry.finish("target", &target);
+        registry.wait_for_account_launch_to_stop("target").unwrap();
+        drop(guard);
+        assert!(registry.begin("target").is_ok());
     }
 
     #[test]

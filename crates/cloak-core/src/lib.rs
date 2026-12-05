@@ -1,7 +1,7 @@
 mod browser_processes;
 pub use browser_processes::{
-    browser_process_status, force_close_all_browsers, license_session_status, BrowserProcessStatus,
-    ForceCloseResult, SeatUsage,
+    browser_process_status, close_account_browser, force_close_all_browsers,
+    license_session_status, BrowserProcessStatus, ForceCloseResult, SeatUsage,
 };
 mod broker;
 mod broker_client;
@@ -929,6 +929,67 @@ pub fn create_account_with_group(
         let _ = fs::remove_dir_all(&profile);
     }
     result
+}
+
+pub fn validate_rename_account(config: &CloakConfig, old_name: &str, new_name: &str) -> Result<()> {
+    validate_account_name(old_name)?;
+    validate_account_name(new_name)?;
+    let old_path = config.profile_dir(old_name);
+    let new_path = config.profile_dir(new_name);
+    if !old_path.exists() {
+        return Err(CloakError::AccountMissing(old_name.to_string()));
+    }
+    if old_name != new_name && new_path.exists() {
+        return Err(CloakError::AccountExists(new_name.to_string()));
+    }
+    secure_account_dir(&old_path)?;
+    let _guard = profile_metadata::metadata_lock(config)?;
+    let metadata = profile_metadata::read_or_recover_profile_metadata(&old_path)?;
+    if let Some(metadata) = metadata.as_ref() {
+        if !metadata.is_owned_by_notrace() {
+            return Err(CloakError::ProfileOwnerMismatch(
+                old_path.display().to_string(),
+            ));
+        }
+    }
+    let had_alias = metadata
+        .as_ref()
+        .and_then(|item| item.authorized_name.as_ref())
+        .is_some();
+    if old_name == new_name && !had_alias {
+        return Err(CloakError::AccountExists(new_name.to_string()));
+    }
+    Ok(())
+}
+
+pub fn close_account_browser_and_rename(
+    config: &CloakConfig,
+    old_name: &str,
+    new_name: &str,
+) -> Result<Account> {
+    validate_rename_account(config, old_name, new_name)?;
+    let old_path = config.profile_dir(old_name);
+    let close_result = browser_processes::close_profile_browsers(config, &old_path)?;
+    if close_result.remaining > 0 {
+        return Err(io::Error::other(format!(
+            "未能完全关闭账号「{old_name}」的浏览器进程（仍有 {} 个未退出），请手动关闭后重试",
+            close_result.remaining
+        ))
+        .into());
+    }
+    if close_result.closed > 0 && account_profile_is_running(&old_path)? {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && account_profile_is_running(&old_path)? {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    if account_profile_is_running(&old_path)? {
+        return Err(io::Error::other(format!(
+            "账号「{old_name}」的目录仍被未托管进程占用，未能自动关闭；请手动关闭相关窗口后再重命名"
+        ))
+        .into());
+    }
+    rename_account(config, old_name, new_name)
 }
 
 pub fn rename_account(config: &CloakConfig, old_name: &str, new_name: &str) -> Result<Account> {
@@ -7459,5 +7520,94 @@ mod tests {
         assert!(!should_skip_archive_path(Path::new(
             "Default/Service Worker/CacheStorage/index"
         )));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn close_account_browser_and_rename_closes_only_target_and_validates_first() {
+        struct ChildGuard(std::process::Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir
+            .path()
+            .join("browser/chromium-test/Chromium.app/Contents/MacOS/Chromium");
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        let source = dir.path().join("fixture.c");
+        fs::write(
+            &source,
+            "#include <unistd.h>\nint main(void) { for (;;) pause(); }\n",
+        )
+        .unwrap();
+        let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+        assert!(Command::new(compiler)
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary)
+            .status()
+            .unwrap()
+            .success());
+
+        let config = CloakConfig {
+            repo_root: dir.path().into(),
+            account_base: dir.path().join("accounts"),
+            extension_source: dir.path().join("extension"),
+            cloakbrowser_root: dir.path().join("browser"),
+        };
+        let alpha = create_account(&config, "alpha").unwrap();
+        let beta = create_account(&config, "beta").unwrap();
+
+        let mut alpha_proc = ChildGuard(
+            Command::new(&binary)
+                .arg(format!("--user-data-dir={}", alpha.profile_path.display()))
+                .spawn()
+                .unwrap(),
+        );
+        let mut beta_proc = ChildGuard(
+            Command::new(&binary)
+                .arg(format!("--user-data-dir={}", beta.profile_path.display()))
+                .spawn()
+                .unwrap(),
+        );
+        thread::sleep(Duration::from_millis(120));
+
+        // Normal rename refuses while the browser is running.
+        assert!(matches!(
+            rename_account(&config, "alpha", "alpha-renamed"),
+            Err(CloakError::AccountRunning(_))
+        ));
+
+        // Invalid or duplicate targets must fail BEFORE closing the running browser.
+        assert!(matches!(
+            close_account_browser_and_rename(&config, "alpha", "beta"),
+            Err(CloakError::AccountExists(_))
+        ));
+        assert!(matches!(
+            close_account_browser_and_rename(&config, "alpha", "bad/name"),
+            Err(CloakError::InvalidAccountName)
+        ));
+        assert!(matches!(
+            close_account_browser_and_rename(&config, "alpha", "alpha"),
+            Err(CloakError::AccountExists(_))
+        ));
+        assert!(alpha_proc.0.try_wait().unwrap().is_none());
+        assert!(beta_proc.0.try_wait().unwrap().is_none());
+
+        // Valid target closes only alpha's process and renames alpha while leaving beta running.
+        let renamed = close_account_browser_and_rename(&config, "alpha", "alpha-renamed").unwrap();
+        alpha_proc.0.wait().unwrap();
+        assert_eq!(renamed.name, "alpha-renamed");
+        assert_eq!(renamed.profile_id, alpha.profile_id);
+        assert_eq!(renamed.seed, alpha.seed);
+        assert!(!config.profile_dir("alpha").exists());
+        assert!(config.profile_dir("alpha-renamed").exists());
+        assert!(beta_proc.0.try_wait().unwrap().is_none());
+        assert!(account_is_running(&config, "beta").unwrap());
+        assert!(!account_is_running(&config, "alpha-renamed").unwrap());
     }
 }

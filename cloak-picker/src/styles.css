@@ -2381,6 +2381,12 @@ h2 {
   color: #ffffff;
 }
 
+.dangerButton:hover:not(:disabled) {
+  border-color: #b42318;
+  background: #b42318;
+  color: #ffffff;
+}
+
 .dangerText {
   color: #b42318;
 }
@@ -3285,6 +3291,27 @@ button:disabled {
   padding: 8px 10px;
   font-size: 12px;
   font-weight: 510;
+}
+
+.modal .modalWarning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  border: 1px solid var(--warning-border);
+  border-radius: 8px;
+  background: var(--warning-bg);
+  color: #8a4b08;
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+.modal .modalWarning svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: #a15c00;
 }
 
 .groupPicker {

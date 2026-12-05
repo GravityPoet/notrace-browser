@@ -993,6 +993,47 @@ const NATIVE_E2E_DRIVER: &str = r#"
     }
     checks.push('account-delete-native-confirmation');
 
+    // Launch a disposable running account, open the rename dialog, verify the
+    // explicit close-and-rename control appears, and confirm it closes the
+    // running window and renames the directory.
+    const renameRunningAccount = 'native-e2e-auth-close-account';
+    const renameTargetAccount = 'native-e2e-auth-close-renamed';
+    const renameRow = await waitFor(() => document.querySelector(`.accountRow[data-account-name="${renameRunningAccount}"]`), '待重命名运行中账号行');
+    renameRow.click();
+    await waitFor(() => pane.querySelector('h1')?.textContent === renameRunningAccount, '已选中待重命名运行中账号');
+    document.querySelector('#workbench-account-tab').click();
+    const renameHeader = pane.querySelector('.workbenchAccountHeader');
+    const renameLaunch = await waitFor(() => {
+      const button = renameHeader?.querySelector('.launchButton');
+      return button && button.textContent.trim() === '启动' && !button.disabled ? button : null;
+    }, '启动待重命名测试账号');
+    renameLaunch.click();
+    await waitFor(() => renameHeader?.querySelector('.launchStatus')?.textContent.startsWith('已启动 ·'), '待重命名测试账号已启动', 20000);
+    if (!(await invoke('account_is_running', { name: renameRunningAccount }))) throw new Error('待重命名测试账号未处于运行状态');
+    const renameMoreActions = pane.querySelector('.accountMoreActions');
+    if (renameMoreActions && !renameMoreActions.open) renameMoreActions.querySelector('summary')?.click();
+    (await enabledAction(pane, '重命名')).click();
+    const renameDialog = await waitFor(() => document.querySelector('[role="dialog"]'), '重命名弹窗已打开');
+    await waitFor(() => renameDialog.querySelector('.modalWarning')?.textContent.includes('正在运行'), '重命名弹窗检测到运行状态');
+    const closeRenameButton = await waitFor(() => Array.from(renameDialog.querySelectorAll('button')).find(button => button.textContent.trim() === '关闭该窗口并重命名'), '显示关闭该窗口并重命名按钮');
+    if (!closeRenameButton.disabled) throw new Error('名称未修改时关闭该窗口并重命名按钮应禁用');
+    const renameInput = renameDialog.querySelector('.field input');
+    setter.call(renameInput, renameTargetAccount);
+    renameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(() => !closeRenameButton.disabled, '修改名称后启用关闭该窗口并重命名按钮');
+    closeRenameButton.click();
+    await waitFor(() => !document.querySelector('[role="dialog"]'), '关闭该窗口并重命名弹窗关闭', 20000);
+    await waitFor(() => pane.querySelector('h1')?.textContent === renameTargetAccount, '重命名后选中新账号', 10000);
+    const postRenameProcessStatus = await invoke('browser_process_status');
+    if (postRenameProcessStatus.browser_count !== 0 || await invoke('account_is_running', { name: renameTargetAccount })) {
+      throw new Error(`关闭并重命名后仍有浏览器进程在运行：${JSON.stringify(postRenameProcessStatus)}`);
+    }
+    const postRenameAccounts = await invoke('list_accounts');
+    if (postRenameAccounts.some(account => account.name === renameRunningAccount) || !postRenameAccounts.some(account => account.name === renameTargetAccount)) {
+      throw new Error('关闭并重命名后账号列表未更新');
+    }
+    checks.push('rename-running-account-closes-window');
+
     await invoke('complete_native_e2e', { checks, error: null });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -65,6 +65,19 @@ pub fn force_close_all_browsers(config: &CloakConfig) -> Result<ForceCloseResult
     Ok(result)
 }
 
+pub fn close_account_browser(config: &CloakConfig, name: &str) -> Result<ForceCloseResult> {
+    crate::validate_account_name(name)?;
+    let profile_path = config.profile_dir(name);
+    close_profile_browsers(config, &profile_path)
+}
+
+pub(crate) fn close_profile_browsers(
+    config: &CloakConfig,
+    profile_path: &Path,
+) -> Result<ForceCloseResult> {
+    platform::close_profile(config, profile_path)
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
@@ -88,6 +101,7 @@ mod platform {
         root: PathBuf,
         custom_binary: Option<PathBuf>,
         profiles: Vec<String>,
+        include_bare: bool,
     }
 
     impl Scope {
@@ -107,6 +121,27 @@ mod platform {
                 root,
                 custom_binary,
                 profiles,
+                include_bare: true,
+            }
+        }
+
+        fn for_profile(config: &CloakConfig, profile_path: &Path) -> Self {
+            let root = crate::real_browser_path(config.cloakbrowser_root.clone());
+            let custom_binary = crate::resolve_browser(config)
+                .ok()
+                .map(|resolved| resolved.binary)
+                .filter(|binary| !binary.starts_with(&root));
+            let mut profiles = vec![crate::user_data_dir_needle(profile_path)];
+            let real_profile = crate::real_browser_path(profile_path.to_path_buf());
+            let real_needle = crate::user_data_dir_needle(&real_profile);
+            if real_needle != profiles[0] {
+                profiles.push(real_needle);
+            }
+            Self {
+                root,
+                custom_binary,
+                profiles,
+                include_bare: false,
             }
         }
 
@@ -137,11 +172,13 @@ mod platform {
                 .iter()
                 .any(|profile| crate::command_line_mentions_user_data_dir(command, profile));
             if let Some(primary) = self.classify(executable) {
-                // A bare launch under our runtime root is also ours, but a
-                // different user's explicit profile is not. Never classify
-                // by command text alone: scripts may contain browser paths.
-                return (managed_profile || !command.contains("--user-data-dir="))
-                    .then_some(primary);
+                // A bare launch under our runtime root is also ours during global
+                // recovery, but a single-profile close must only touch that exact
+                // profile. Never classify by command text alone: scripts may
+                // contain browser paths.
+                return (managed_profile
+                    || (self.include_bare && !command.contains("--user-data-dir=")))
+                .then_some(primary);
             }
             (managed_profile
                 && self.custom_binary.as_deref() == Some(executable)
@@ -324,9 +361,8 @@ mod platform {
         }
     }
 
-    pub(super) fn close_all(config: &CloakConfig) -> Result<ForceCloseResult> {
-        let scope = Scope::new(config);
-        let initial = scan(&scope)?;
+    fn close_scope(scope: &Scope) -> Result<ForceCloseResult> {
+        let initial = scan(scope)?;
         let mut seen: HashSet<_> = initial.iter().cloned().collect();
         // Let the primary application save state and release its license first.
         // Orphan helpers are also closed when no primary remains.
@@ -336,12 +372,12 @@ mod platform {
                 signal(process, false)?;
             }
         }
-        let stubborn = wait_for_exit(&scope, Duration::from_secs(3))?;
+        let stubborn = wait_for_exit(scope, Duration::from_secs(3))?;
         seen.extend(stubborn.iter().cloned());
         for process in &stubborn {
             signal(process, true)?;
         }
-        let remaining = wait_for_exit(&scope, Duration::from_secs(2))?;
+        let remaining = wait_for_exit(scope, Duration::from_secs(2))?;
         Ok(ForceCloseResult {
             closed: seen
                 .iter()
@@ -356,6 +392,17 @@ mod platform {
         })
     }
 
+    pub(super) fn close_all(config: &CloakConfig) -> Result<ForceCloseResult> {
+        close_scope(&Scope::new(config))
+    }
+
+    pub(super) fn close_profile(
+        config: &CloakConfig,
+        profile_path: &Path,
+    ) -> Result<ForceCloseResult> {
+        close_scope(&Scope::for_profile(config, profile_path))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -366,6 +413,7 @@ mod platform {
                 root: PathBuf::from("/tmp/cloak"),
                 custom_binary: None,
                 profiles: vec![],
+                include_bare: true,
             };
             assert_eq!(
                 scope.classify(Path::new(
@@ -396,6 +444,7 @@ mod platform {
                 root: PathBuf::from("/tmp/cloak"),
                 custom_binary: None,
                 profiles: vec![crate::user_data_dir_needle(Path::new("/tmp/accounts/work"))],
+                include_bare: true,
             };
             assert_eq!(
                 scope.classify_command(binary, &binary.to_string_lossy()),
@@ -578,6 +627,114 @@ mod platform {
             }
             assert_eq!(close_all(&config).unwrap().closed, 0);
         }
+
+        #[test]
+        fn single_profile_scope_excludes_other_profiles_and_bare_launches() {
+            let binary = Path::new("/tmp/cloak/chromium-test/Chromium.app/Contents/MacOS/Chromium");
+            let helper = Path::new("/tmp/cloak/chromium-test/Chromium.app/Contents/Frameworks/Chromium Helper.app/Contents/MacOS/Chromium Helper");
+            let scope = Scope {
+                root: PathBuf::from("/tmp/cloak"),
+                custom_binary: None,
+                profiles: vec![crate::user_data_dir_needle(Path::new("/tmp/accounts/work"))],
+                include_bare: false,
+            };
+            assert_eq!(
+                scope.classify_command(
+                    binary,
+                    "Chromium --user-data-dir=/tmp/accounts/work --fingerprint=12345"
+                ),
+                Some(true)
+            );
+            assert_eq!(
+                scope.classify_command(
+                    helper,
+                    "Chromium Helper --type=renderer --user-data-dir=/tmp/accounts/work"
+                ),
+                Some(false)
+            );
+            assert_eq!(
+                scope.classify_command(binary, &binary.to_string_lossy()),
+                None
+            );
+            assert_eq!(
+                scope.classify_command(binary, "Chromium --user-data-dir=/tmp/accounts/work-other"),
+                None
+            );
+            assert_eq!(
+                scope.classify_command(
+                    Path::new("/bin/sh"),
+                    "sh --user-data-dir=/tmp/accounts/work"
+                ),
+                None
+            );
+        }
+
+        #[test]
+        fn close_profile_closes_only_target_account_without_touching_other_accounts_or_bare() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = dir
+                .path()
+                .join("chromium-test/Chromium.app/Contents/MacOS/Chromium");
+            let helper = dir.path().join("chromium-test/Chromium.app/Contents/Frameworks/Chromium Helper.app/Contents/MacOS/Chromium Helper");
+            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+            std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+            let source = dir.path().join("fixture.c");
+            std::fs::write(&source, "#include <signal.h>\n#include <string.h>\n#include <unistd.h>\nint main(int argc, char **argv) { if (argc > 1 && strcmp(argv[1], \"ignore-term\") == 0) signal(SIGTERM, SIG_IGN); for (;;) pause(); }\n").unwrap();
+            let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+            assert!(Command::new(compiler)
+                .arg(&source)
+                .arg("-o")
+                .arg(&binary)
+                .status()
+                .unwrap()
+                .success());
+            std::fs::copy(&binary, &helper).unwrap();
+
+            let config = CloakConfig {
+                repo_root: dir.path().into(),
+                account_base: dir.path().join("accounts"),
+                extension_source: dir.path().join("extension"),
+                cloakbrowser_root: dir.path().into(),
+            };
+            let target_profile = config.profile_dir("target");
+            let other_profile = config.profile_dir("other");
+            std::fs::create_dir_all(&target_profile).unwrap();
+            std::fs::create_dir_all(&other_profile).unwrap();
+
+            let mut target_primary = ChildGuard(
+                Command::new(&binary)
+                    .arg(format!("--user-data-dir={}", target_profile.display()))
+                    .spawn()
+                    .unwrap(),
+            );
+            let mut target_helper = ChildGuard(
+                Command::new(&helper)
+                    .arg("ignore-term")
+                    .arg(format!("--user-data-dir={}", target_profile.display()))
+                    .spawn()
+                    .unwrap(),
+            );
+            let mut other_primary = ChildGuard(
+                Command::new(&binary)
+                    .arg(format!("--user-data-dir={}", other_profile.display()))
+                    .spawn()
+                    .unwrap(),
+            );
+            let mut bare_browser = ChildGuard(Command::new(&binary).spawn().unwrap());
+            let mut unrelated = ChildGuard(Command::new("/bin/sleep").arg("30").spawn().unwrap());
+
+            thread::sleep(Duration::from_millis(120));
+            let result = close_profile(&config, &target_profile).unwrap();
+            target_primary.0.wait().unwrap();
+            target_helper.0.wait().unwrap();
+
+            assert_eq!(result.remaining, 0);
+            assert_eq!(result.closed, 2);
+            assert_eq!(result.force_killed, 1);
+            assert!(other_primary.0.try_wait().unwrap().is_none());
+            assert!(bare_browser.0.try_wait().unwrap().is_none());
+            assert!(unrelated.0.try_wait().unwrap().is_none());
+        }
     }
 }
 
@@ -594,6 +751,9 @@ mod platform {
         Err(std::io::Error::other("浏览器进程管理目前仅支持 macOS").into())
     }
     pub(super) fn close_all(_: &CloakConfig) -> Result<ForceCloseResult> {
+        Err(std::io::Error::other("浏览器进程管理目前仅支持 macOS").into())
+    }
+    pub(super) fn close_profile(_: &CloakConfig, _: &Path) -> Result<ForceCloseResult> {
         Err(std::io::Error::other("浏览器进程管理目前仅支持 macOS").into())
     }
 }

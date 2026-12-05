@@ -356,6 +356,7 @@ let mockWorkspaceCancellation = false;
 const mockRunningAccounts = new Set<string>();
 const mockBrokerAccounts = new Map<string, BrokerMetadata>();
 const mockAuthorizedNames = new Map<string, string>();
+const mockRenamedAccounts = new Map<string, string>();
 const mockCreatedAccounts = new Map<string, Account>();
 let mockCloseSeats: ForceCloseResult["seats"] = { active: 0, limit: 1 };
 
@@ -385,6 +386,7 @@ export function resetMockCommandsForTest() {
   mockRunningAccounts.clear();
   mockBrokerAccounts.clear();
   mockAuthorizedNames.clear();
+  mockRenamedAccounts.clear();
   mockCreatedAccounts.clear();
   mockCloseSeats = { active: 0, limit: 1 };
 }
@@ -614,6 +616,9 @@ export default function App() {
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [plan, setPlan] = useState<LaunchPlan | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [renameAccountRunning, setRenameAccountRunning] = useState(false);
+  const [renameClosing, setRenameClosing] = useState(false);
+  const renameBusyRef = useRef(false);
   const [bulkSelectionMode, setBulkSelectionMode] = useState(false);
   const [bulkSelectedNames, setBulkSelectedNames] = useState<string[]>([]);
   const [bulkActionMenuOpen, setBulkActionMenuOpen] = useState(false);
@@ -1287,6 +1292,41 @@ export default function App() {
     setBulkSelectedNames((current) => current.filter((name) => accountNames.has(name)));
   }, [accounts]);
 
+  const renameTargetAccountName = dialog?.kind === "rename" ? dialog.account.name : "";
+
+  useEffect(() => {
+    if (!renameTargetAccountName) {
+      setRenameAccountRunning(false);
+      setRenameClosing(false);
+      return;
+    }
+    let cancelled = false;
+    let checking = false;
+    setRenameAccountRunning(false);
+    async function checkRunning() {
+      if (checking || renameBusyRef.current) return;
+      checking = true;
+      try {
+        const running = await call<boolean>("account_is_running", { name: renameTargetAccountName });
+        if (!cancelled && !renameBusyRef.current) {
+          setRenameAccountRunning(running);
+        }
+      } catch {
+        // Ignore transient status probe failures; backend rename still enforces safety.
+      } finally {
+        checking = false;
+      }
+    }
+    void checkRunning();
+    const timer = window.setInterval(() => void checkRunning(), 1500);
+    window.addEventListener("focus", checkRunning);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", checkRunning);
+    };
+  }, [renameTargetAccountName]);
+
   useEffect(() => {
     if (webStoreStatus?.phase !== "opened") return;
     let cancelled = false;
@@ -1447,9 +1487,28 @@ export default function App() {
         setDialog(null);
         return;
       }
-      const renamed = await run(() =>
-        call<Account>("rename_account", { oldName: dialog.account.name, newName: value }),
-      );
+      if (renameAccountRunning) {
+        setDialogError("该账号浏览器窗口正在运行，请点击「关闭该窗口并重命名」确认关闭窗口后再保存。");
+        return;
+      }
+      let failedWithRunning = false;
+      const renamed = await run(async () => {
+        try {
+          return await call<Account>("rename_account", { oldName: dialog.account.name, newName: value });
+        } catch (caught) {
+          const raw = caught instanceof Error ? caught.message : String(caught);
+          if (raw.startsWith("account is running: ")) {
+            failedWithRunning = true;
+          }
+          throw caught;
+        }
+      });
+      if (failedWithRunning) {
+        setRenameAccountRunning(true);
+        setDialogError("");
+        setError("");
+        return;
+      }
       if (renamed) {
         setAccountOrder((current) =>
           current.map((name) => (name === dialog.account.name ? renamed.name : name)),
@@ -1518,6 +1577,47 @@ export default function App() {
     // dialog opens already showing the previous action's error.
     setDialogError("");
     setDialog(next);
+  }
+
+  async function closeAccountBrowserAndRename(account: Account, rawValue: string) {
+    const value = rawValue.trim();
+    if (!value) {
+      setDialogError("请输入新的账号名称。");
+      return;
+    }
+    if (value === accountDisplayName(account)) {
+      setDialogError("新名称与当前名称相同，请修改后再重命名。");
+      return;
+    }
+    renameBusyRef.current = true;
+    setRenameClosing(true);
+    try {
+      const renamed = await run(() =>
+        call<Account>("close_account_browser_and_rename", {
+          oldName: account.name,
+          newName: value,
+        }),
+      );
+      if (renamed) {
+        setLaunchStatus((current) => (current?.accountName === account.name ? null : current));
+        setWebStoreStatus((current) => (current?.accountName === account.name ? null : current));
+        setAccountOrder((current) =>
+          current.map((name) => (name === account.name ? renamed.name : name)),
+        );
+        setRenameAccountRunning(false);
+        setDialog(null);
+        await refresh(renamed.name);
+        try {
+          const nextStatus = await call<BrowserProcessStatus>("browser_process_status");
+          if (!forceCloseRef.current) setBrowserStatus(nextStatus);
+        } catch {
+          // Keep background browser status polling as fallback.
+        }
+      }
+    } finally {
+      renameBusyRef.current = false;
+      setRenameClosing(false);
+    }
   }
 
   async function saveAccountMark(account: Account, rawValue: string, color: MarkColor) {
@@ -4012,6 +4112,9 @@ export default function App() {
             sidebar_width: Math.round(sidebarWidth),
             mark_presets: readStoredMarkPresets(),
           }}
+          renameAccountRunning={renameAccountRunning}
+          renameClosing={renameClosing}
+          onCloseAndRename={(account, value) => void closeAccountBrowserAndRename(account, value)}
           onSubmit={submitDialog}
         />
       ) : null}
@@ -4323,6 +4426,9 @@ function EditorDialog({
   onQuickMark,
   onWorkspaceImported,
   workspacePickerState,
+  renameAccountRunning,
+  renameClosing,
+  onCloseAndRename,
   onSubmit,
 }: {
   dialog: DialogState;
@@ -4350,6 +4456,9 @@ function EditorDialog({
   onQuickMark: (account: Account, value: string, color: MarkColor) => void;
   onWorkspaceImported: (state: WorkspacePickerState | null) => Promise<void>;
   workspacePickerState: WorkspacePickerState;
+  renameAccountRunning: boolean;
+  renameClosing: boolean;
+  onCloseAndRename: (account: Account, value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const modalRef = useRef<HTMLElement | null>(null);
@@ -4837,6 +4946,9 @@ function EditorDialog({
         ) : null}
       </SortableGroupPicker>
     ) : null;
+  const renameTrimmed = dialog.kind === "rename" ? dialog.value.trim() : "";
+  const renameUnchanged = dialog.kind === "rename"
+    && (!renameTrimmed || renameTrimmed === accountDisplayName(dialog.account));
   return (
     <div className="modalBackdrop">
       <form
@@ -4850,7 +4962,7 @@ function EditorDialog({
         role="dialog"
         tabIndex={-1}
       >
-        <button className="modalClose" type="button" aria-label="关闭" onClick={onClose}>
+        <button className="modalClose" disabled={busy} type="button" aria-label="关闭" onClick={onClose}>
           <X size={15} />
         </button>
         <h2 id={dialogTitleId}>{config.title}</h2>
@@ -4904,6 +5016,14 @@ function EditorDialog({
           )}
         </label>
         {dialog.kind === "create" ? groupPicker : null}
+        {dialog.kind === "rename" && renameAccountRunning ? (
+          <div className="modalWarning" role="status">
+            <ShieldAlert aria-hidden="true" size={15} />
+            <span>
+              该账号窗口正在运行。重命名会修改账号目录，需先关闭该窗口（仅关闭此账号，不影响其他账号；未保存内容可能丢失）。
+            </span>
+          </div>
+        ) : null}
         {error ? (
           <p
             className="modalError"
@@ -4914,12 +5034,24 @@ function EditorDialog({
           </p>
         ) : null}
         <div className="modalActions">
-          <button className="secondaryButton" type="button" onClick={onClose}>
+          <button className="secondaryButton" disabled={busy} type="button" onClick={onClose}>
             取消
           </button>
-          <button className="primaryButton" disabled={busy} type="submit">
-            {config.action}
-          </button>
+          {dialog.kind === "rename" && renameAccountRunning ? (
+            <button
+              className="dangerButton"
+              disabled={busy || renameUnchanged}
+              title={renameUnchanged ? "请先输入不同的新名称" : "仅关闭当前账号浏览器窗口并重命名"}
+              type="button"
+              onClick={() => onCloseAndRename(dialog.account, dialog.value)}
+            >
+              {renameClosing ? "正在关闭并重命名..." : "关闭该窗口并重命名"}
+            </button>
+          ) : (
+            <button className="primaryButton" disabled={busy} type="submit">
+              {config.action}
+            </button>
+          )}
         </div>
       </form>
     </div>
@@ -7064,7 +7196,57 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
     mockCreatedAccounts.set(created.name, created);
     return created as T;
   }
-  if (command === "rename_account") return { ...accounts[0], name: String(args?.newName ?? "renamed") } as T;
+  if (command === "rename_account" || command === "close_account_browser_and_rename") {
+    const oldName = String(args?.oldName ?? accounts[0].name);
+    const newName = String(args?.newName ?? "renamed");
+    if (
+      !newName
+      || newName === "main"
+      || newName.startsWith(".")
+      || newName.endsWith(".")
+      || newName.includes("/")
+      || newName.includes("\\")
+      || newName.includes("..")
+      || !/^[A-Za-z0-9.@+_-]+$/.test(newName)
+    ) {
+      throw new Error("account name is invalid; use letters, digits, ., @, +, - or _, and do not use main");
+    }
+    const source = accounts.find((item) => item.name === oldName);
+    if (!source) throw new Error(`account does not exist: ${oldName}`);
+    if (oldName !== newName && accounts.some((item) => item.name === newName)) {
+      throw new Error(`account already exists: ${newName}`);
+    }
+    if (oldName === newName && !source.authorized_name) {
+      throw new Error(`account already exists: ${newName}`);
+    }
+    if (command === "rename_account" && mockRunningAccounts.has(oldName)) {
+      throw new Error(`account is running: ${oldName}`);
+    }
+    if (command === "close_account_browser_and_rename") {
+      mockRunningAccounts.delete(oldName);
+    }
+    mockAuthorizedNames.delete(oldName);
+    const renamedAccount: Account = {
+      ...source,
+      name: newName,
+      authorized_name: null,
+      profile_path: `/tmp/notrace-example/Library/Application Support/NoTrace Browser/Accounts/${newName}`,
+    };
+    if (mockCreatedAccounts.has(oldName)) {
+      mockCreatedAccounts.delete(oldName);
+      mockCreatedAccounts.set(newName, renamedAccount);
+    } else {
+      let baseName = oldName;
+      for (const [original, current] of mockRenamedAccounts.entries()) {
+        if (current === oldName) {
+          baseName = original;
+          break;
+        }
+      }
+      mockRenamedAccounts.set(baseName, newName);
+    }
+    return renamedAccount as T;
+  }
   if (command === "delete_account") {
     const name = String(args?.name ?? accounts[0].name);
     mockTrashedOverrides.set(name, true);
@@ -7212,7 +7394,16 @@ function mockAccounts(): Account[] {
     },
   ];
   accounts.push(...mockCreatedAccounts.values());
-  return accounts.map((account) => {
+  return accounts.map((rawAccount) => {
+    const renamedName = mockRenamedAccounts.get(rawAccount.name);
+    const account = renamedName && renamedName !== rawAccount.name
+      ? {
+          ...rawAccount,
+          name: renamedName,
+          authorized_name: null,
+          profile_path: `/tmp/notrace-example/Library/Application Support/NoTrace Browser/Accounts/${renamedName}`,
+        }
+      : rawAccount;
     const authorizedName = mockAuthorizedNames.get(account.name);
     const withAuthorizedName = authorizedName && authorizedName !== account.name
       ? { ...account, authorized_name: authorizedName }

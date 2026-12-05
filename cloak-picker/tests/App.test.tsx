@@ -2372,4 +2372,127 @@ describe("Cloak Picker cross-account and failure-state regressions", () => {
     expect(list?.getAttribute("aria-busy")).toBe("false");
     expect(list?.querySelector(".accountRow")).not.toBeNull();
   });
+
+  it("keeps the normal save action in the rename dialog when the account is not running", async () => {
+    const row = accountRow("demo-beta");
+    await click(row);
+    await settle(200);
+    await click(buttonWithText("账号资料"));
+    await click(buttonWithText("重命名"));
+    await settle(200);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector(".modalWarning")).toBeNull();
+    expect(dialog?.textContent).not.toContain("关闭该窗口并重命名");
+
+    const input = dialog?.querySelector<HTMLInputElement>(".field input");
+    expect(input?.value).toBe("demo-beta");
+    await inputText(input!, "demo-beta-renamed");
+    await click(buttonWithText("保存", dialog!));
+    await settle(300);
+
+    expect(mockCommandCountForTest("rename_account")).toBe(1);
+    expect(mockCommandCountForTest("close_account_browser_and_rename")).toBe(0);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(accountRow("demo-beta-renamed")).not.toBeNull();
+  });
+
+  it("offers an explicit close-and-rename button when the account is running without touching other accounts", async () => {
+    setMockRunningAccountForTest("demo-alpha@example.com");
+    setMockRunningAccountForTest("demo-beta");
+
+    await click(accountRow("demo-alpha@example.com"));
+    await settle(200);
+    await click(buttonWithText("账号资料"));
+    await click(buttonWithText("重命名"));
+    await settle(200);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector(".modalWarning")?.textContent).toContain("正在运行");
+    expect(dialog?.querySelector(".modalWarning")?.textContent).toContain("仅关闭此账号");
+
+    const closeAndRenameButton = buttonWithText("关闭该窗口并重命名", dialog!);
+    expect(closeAndRenameButton.disabled).toBe(true);
+    expect(Array.from(dialog!.querySelectorAll("button")).some((btn) => btn.textContent?.trim() === "保存")).toBe(false);
+
+    const input = dialog?.querySelector<HTMLInputElement>(".field input");
+    await inputText(input!, "demo-alpha-renamed@example.com");
+    expect(closeAndRenameButton.disabled).toBe(false);
+
+    // Submitting via Enter must not silently kill the running browser window.
+    await act(async () => {
+      dialog?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(mockCommandCountForTest("close_account_browser_and_rename")).toBe(0);
+    expect(dialog?.querySelector(".modalError")?.textContent).toContain("关闭该窗口并重命名");
+
+    await click(closeAndRenameButton);
+    await settle(300);
+
+    expect(mockCommandCountForTest("close_account_browser_and_rename")).toBe(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(accountRow("demo-alpha-renamed@example.com")).not.toBeNull();
+
+    // Another running account must still be running.
+    await click(accountRow("demo-beta"));
+    await settle(200);
+    await click(buttonWithText("重命名"));
+    await settle(200);
+    const betaDialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(betaDialog?.querySelector(".modalWarning")?.textContent).toContain("正在运行");
+    expect(buttonWithText("关闭该窗口并重命名", betaDialog!)).toBeTruthy();
+  });
+
+  it("keeps a running account open if close-and-rename fails validation on a duplicate name", async () => {
+    setMockRunningAccountForTest("demo-alpha@example.com");
+
+    await click(accountRow("demo-alpha@example.com"));
+    await settle(200);
+    await click(buttonWithText("账号资料"));
+    await click(buttonWithText("重命名"));
+    await settle(200);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const input = dialog?.querySelector<HTMLInputElement>(".field input");
+    await inputText(input!, "demo-beta");
+    await click(buttonWithText("关闭该窗口并重命名", dialog!));
+    await settle(250);
+
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(dialog?.querySelector(".modalError")?.textContent).toContain("账号已存在：demo-beta");
+    expect(dialog?.querySelector(".modalWarning")?.textContent).toContain("正在运行");
+  });
+
+  it("reveals close-and-rename when an account starts running after the rename dialog opens", async () => {
+    await click(accountRow("demo-alpha@example.com"));
+    await settle(200);
+    await click(buttonWithText("账号资料"));
+    await click(buttonWithText("重命名"));
+    await settle(200);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.querySelector(".modalWarning")).toBeNull();
+
+    setMockRunningAccountForTest("demo-alpha@example.com");
+    const input = dialog?.querySelector<HTMLInputElement>(".field input");
+    await inputText(input!, "demo-alpha-live@example.com");
+    await click(buttonWithText("保存", dialog!));
+    await settle(250);
+
+    expect(mockCommandCountForTest("rename_account")).toBe(1);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(dialog?.querySelector(".modalError")).toBeNull();
+    expect(dialog?.querySelector(".modalWarning")?.textContent).toContain("正在运行");
+
+    const closeAndRenameButton = buttonWithText("关闭该窗口并重命名", dialog!);
+    expect(closeAndRenameButton.disabled).toBe(false);
+    await click(closeAndRenameButton);
+    await settle(300);
+
+    expect(mockCommandCountForTest("close_account_browser_and_rename")).toBe(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(accountRow("demo-alpha-live@example.com")).not.toBeNull();
+  });
 });

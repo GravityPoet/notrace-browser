@@ -304,6 +304,7 @@ node -e '
     "native-tag-delete-removes-members-preserves-accounts",
     "native-tag-permanent-delete-accounts-and-tag",
     "account-delete-native-confirmation",
+    "rename-running-account-closes-window",
   ];
   const missing = required.filter((check) => !report.checks.includes(check));
   if (!report.passed || report.error || missing.length) {
