@@ -3165,6 +3165,7 @@ export default function App() {
             >
               {accountSearchScopes.map((scope) => <option key={scope.value} value={scope.value}>{scope.label}</option>)}
             </select>
+            <span className="accountSearchDivider" aria-hidden="true" />
             <input
               aria-describedby={hasAccountSearch ? "account-search-result-status" : undefined}
               aria-label="搜索账号"

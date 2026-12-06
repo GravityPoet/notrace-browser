@@ -79,7 +79,7 @@ summary:focus-visible {
 
 .topbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 460px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(380px, calc(100vw - 760px), 640px) minmax(0, 1fr);
   grid-template-areas: "leading search actions";
   align-items: center;
   gap: 12px;
@@ -109,7 +109,12 @@ summary:focus-visible {
   justify-self: center;
 }
 .globalSearchDock .accountSearch { width: 100%; max-width: none; }
-.globalSearchDock .accountSearchField { height: 32px; border-radius: 8px; }
+.globalSearchDock .accountSearchField {
+  height: 32px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  border-radius: 8px;
+}
 
 .brand div {
   display: grid;
@@ -535,7 +540,7 @@ summary:focus-visible {
 
 .accountSearchScope {
   flex: 0 0 auto;
-  max-width: 76px;
+  max-width: 84px;
   border: 0;
   outline: 0;
   background: transparent;
@@ -547,6 +552,13 @@ summary:focus-visible {
   padding: 2px 0;
 }
 
+.accountSearchDivider {
+  width: 1px;
+  height: 15px;
+  flex: 0 0 auto;
+  background: rgba(0, 0, 0, 0.11);
+}
+
 .accountSearchScope:focus-visible {
   border-radius: 5px;
   box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.2);
@@ -555,6 +567,7 @@ summary:focus-visible {
 
 .accountSearchField input {
   width: 100%;
+  height: 100%;
   min-width: 0;
   border: 0;
   outline: 0;
@@ -4111,7 +4124,7 @@ button:disabled {
   }
 
   .globalSearchDock {
-    max-width: 560px;
+    max-width: 640px;
   }
 }
 
