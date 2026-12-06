@@ -1,308 +1,256 @@
-# NoTrace Browser
+<h2 align="center">🌐 <a href="./README.md">English Version — Read in English</a></h2>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+<div align="center">
+  <img src="packaging/icon-cloak-picker.png" width="88" height="88" alt="NoTrace Browser 应用图标" />
+  <h1>NoTrace Browser</h1>
+  <p><strong>基于 Rust 与 Tauri 打造的 macOS 原生多账号浏览器工作台——账号级物理指纹隔离、内置带认证 SOCKS5/HTTP 代理中继、Web Worker 时区对齐与 AES-256-GCM 加密备份，摆脱每月 $50–$300 的笨重 Electron 订阅壳。</strong></p>
 
-NoTrace Browser 是一个源码可见、专注 macOS 的编排与多账号管理客户端，用于启动用户单独安装的 **CloakBrowser C++ 补丁 Chromium 内核**。本仓库包含原生选择器、CLI、账号目录隔离、代理中继、伴侣扩展和打包脚本；不包含、也不重新分发 CloakBrowser 二进制内核。
+  <p>
+    <a href="https://github.com/GravityPoet/notrace-browser/releases/latest"><img src="https://img.shields.io/github/v/release/GravityPoet/notrace-browser?style=flat-square&color=2563eb" alt="最新版本" /></a>
+    <a href="#极简上手"><img src="https://img.shields.io/badge/platform-macOS%2012%2B-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Source--Available-334155?style=flat-square" alt="源码可见许可" /></a>
+  </p>
 
-> [!IMPORTANT]
-> **NoTrace 客户端、官方 wrapper 与浏览器内核的分发条款彼此独立。** 请通过 CloakBrowser [官方仓库](https://github.com/CloakHQ/CloakBrowser)、[官方 Releases](https://github.com/CloakHQ/CloakBrowser/releases) 或 [官网](https://cloakbrowser.dev/) 获取。上游目前以 MIT 许可发布 wrapper；经验证的免费 GitHub key 可获取最新 keyed 二进制，但限制为单会话，无 key 路径仍使用较旧版本。这不等于二进制已经开源。NoTrace 本身采用[源码可见、保留所有权利](LICENSE)的许可；三者的准确边界和发布门禁见[许可证与发布契约](docs/RELEASE-CONTRACT.md)。
-
----
-
-## 💡 为什么选择 NoTrace Browser？
-
-现代 Web 应用、AI 平台和各类在线服务采用了极其严格的风控与机器人检测机制（如 Cloudflare Turnstile、FingerprintJS 和 CreepJS 等），用来持续跟踪用户的硬件指纹与 IP-时区一致性。
-
-当您使用普通的浏览器多开（例如 Chrome Profiles）或原生 WebView（如 Tauri、WKWebView）管理多个账号时，它们**实际上都在共享相同的物理设备指纹、进程环境和系统本地时区**。这极易导致您的多个账号被关联判定为“同设备同用户多开”，从而频繁触发验证码（CAPTCHA）、账号限制甚至被永久封号。
-
-NoTrace Browser 通过为每个账号分配**稳定 Seed、独立 Profile 目录和可选的专属网络出口**，降低账号之间意外共用环境的概率。
+  <p>
+    <a href="#极简上手"><strong>macOS 三步上手</strong></a> ·
+    <a href="https://github.com/GravityPoet/notrace-browser/releases/latest">查看最新源码发布</a> ·
+    <a href="#信任边界与商业授权">商业授权咨询</a>
+  </p>
+</div>
 
 ```mermaid
-graph TD
-    A[Cloak Picker 账号选择器 / CLI] -->|携带特定 Seed & 代理启动| B(NoTrace 账号配置文件)
-    B -->|C++ 底层指纹补丁| C[伪装的 Canvas, WebGL, Audio 与 Client Hints]
-    B -->|内置代理中转| D[独享且带认证的 SOCKS5 出口]
-    B -->|TZ 环境变量 + 引擎时区参数| E[主页面与 Worker 一致的 Intl 时区]
-    B -->|具备 TCC 声明的签名引擎| F[麦克风语音输入 / 蓝牙 Passkey 登录]
-    D -->|目标网络| G[目标网站 / AI / Web3 / 社交 / 电商]
+flowchart LR
+    A["Cloak Picker 桌面端 / cloak CLI"] --> B["固定 Seed + 独立账号沙盒"]
+    B --> C["内置 Rust 代理中继<br/>(SOCKS5 认证 / HTTP / HTTPS)"]
+    B --> D["双源共识 GeoIP 校验<br/>(主页面 + Web Worker 时区)"]
+    C --> E["macOS 签名指纹内核<br/>(Chromix 152 或 CloakBrowser)"]
+    D --> E
+    E --> F["AI · Web3 · 社媒 · 跨境电商"]
 ```
 
-### ⚡ 功能横向对比
+---
 
-| 功能特性 | NoTrace Browser | 普通 Chrome 多开 (Profiles) | 收费的指纹浏览器 |
-| :--- | :---: | :---: | :---: |
-| **数据与 Cookie 隔离** | **是** (完全独立的沙盒目录) | **是** (Cookie 隔离) | **是** (独立环境沙盒) |
-| **C++ 物理指纹伪装** | **是** (自动随机化 WebGL/Canvas/Audio) | **否** (泄漏真实主机硬件指纹) | **是** (通常需要昂贵的订阅费) |
-| **Web Worker 时区对齐**| **是** (深度对齐代理出口 IP 的时区) | **否** (泄漏操作系统的真实时区) | **情况不一** (常漏掉 Workers) |
-| **带密码认证的 SOCKS5** | **是** (内置自动 relay 代理守护进程) | **否** (需要第三方慢速插件) | **是** |
-| **系统原生桌面体验** | **是** (PWA 模式 + 权限/沙盒修护) | **否** (普通的浏览器窗口) | **否** (笨重的 Electron 多开壳) |
-| **使用成本** | **NoTrace 源码可见；CloakBrowser 内核单独分为免费 / Pro** | **免费** (但多开 AI 账号风险极大) | **收费** (每月 $50–$300+ 不等) |
+## 为什么选 NoTrace Browser？
+
+普通 Chrome 多开（Profiles）或各类 WebView 套壳，看似分开了 Cookie，底层却共享完全相同的硬件指纹、GPU 渲染器与系统本地时区——多账号一登录就被关联，轻则无限验证码，重则直接限权封号。市面上的商业指纹浏览器能解决一部分隔离问题，却往往绑定 **每月 $50–$300+ 的高昂订阅费**、吃内存的 Electron 壳，以及完全无法审计的云端同步。
+
+**NoTrace Browser 用 Rust + Tauri 把整套多账号编排控制面留在你自己的 Mac 本机。** 每个账号拥有不可变身份 ID、独立固定 Seed、专属代理中继与本地加密备份；客户端源码完全可见，把关键账号交出去之前，你可以亲眼审阅每一行逻辑。
+
+| 对比维度 | NoTrace Browser | 普通 Chrome 多开 | 商业指纹浏览器 SaaS |
+| :--- | :--- | :--- | :--- |
+| **桌面形态与流畅度** | **macOS 原生 Rust + Tauri** | 普通浏览器窗口 | 笨重的 Electron 多开壳 |
+| **环境与硬件指纹隔离** | **内核原生 Seed + 版本化身份契约** | 仅隔 Cookie（共享主机指纹） | 支持（闭源黑盒实现） |
+| **Web Worker 时区对齐** | **主线程 + Worker 同步（`--fingerprint-timezone` + `TZ`）** | 暴露本机真实时区 | 表现不一，常漏掉 Worker |
+| **带密码认证的 SOCKS5** | **内置 Tokio + Rustls 中继，退出自动回收** | 需装脆弱第三方插件 | 支持 |
+| **本地加密工作区备份** | **流式 AES-256-GCM `.ntrace` 归档** | 手动拷目录 | 多绑定厂商云端 |
+| **透明度与长期成本** | **源码可见；可选 BSD-3-Clause Chromix 152 或 CloakBrowser** | 免费，但账号关联风险极高 | **每月 $50–$300+** |
+
+> **不适合谁：** 如果你需要 Windows/Linux 图形端、想要免编译的云端托管 SaaS，或指望任何工具承诺“永久零验证码”（实测结果始终受内核版本、代理质量与目标站点风控变化影响），请不要选它。
 
 ---
 
-## 🛡️ 隐私防关联与检测绕过机制
+## 三个真正改变日常体验的核心能力
 
-NoTrace Browser 将 CloakBrowser 的源代码级内核补丁、伴侣扩展和按账号启动配置组合使用。这些机制用于降低账号关联信号；实际结果仍取决于具体内核版本、代理质量、网络路径和目标站点持续变化的检测逻辑。
+### 1. 内核原生隔离，告别厂商单席位锁死
+- **你能立刻得到什么：** 在一台 Mac 上同时跑多个真实独立浏览器会话，每个账号绑定不可变身份和自洽硬件模板（不提供会拼出矛盾指纹的散装滑杆），并支持签名候选升级与一键原子回滚。
+- **底层依据：** 既可直接搭配开源 BSD-3-Clause **[Chromix 152.0.7977.82](https://github.com/xiaozhou26/Chromix/releases/tag/v152.0.7977.82)** ARM64 独立内核（无厂商席位服务与单会话限制），也可编排用户单独获取的 **CloakBrowser** 内核（兼容矩阵见 [`packaging/cloakbrowser-compatibility.json`](packaging/cloakbrowser-compatibility.json)）。
+- **明确边界：** 正常启动默认采用 native-first（不向网页注入侵入式 `Function.prototype.toString` 劫持）。更换不同内核即使 Seed 相同也会改变部分网站可见指纹。
 
-正常启动采用 **native-first**：依赖 CloakBrowser 内核与稳定 Seed，不向所有网页注入 Navigator/Canvas/Audio hook，也不修改页面的 `Function.prototype.toString`。旧的页面级伪装仅用于兼容对比，可通过 `CLOAK_COMPANION_PAGE_SPOOF=1` 显式启用；严格 Bot 检测场景不建议开启。
+### 2. 内置 Rust 多线程代理中继 + 双源共识出口校验
+- **你能立刻得到什么：** 给账号填上 `socks5://user:pass@host:port`、`http://` 或 `https://` 代理就能直接拉起隔离窗口——不用装插件、不留僵尸进程、不在出口切换后悄悄错配时区。
+- **底层依据：** `cloak-core` 内嵌基于 **Tokio + Rustls** 的代理中继守护进程，启动时随机绑定本机端口并握手验收，浏览器退出后自动清理。每次启动及点击“检查出口”都会沿当前路由并行查询 `ipwho.is`、`ipinfo.io`、`geojs.io`（4 秒超时、不沿用过期缓存），要求 **3 源至少 2 源达成共识**后才对齐公网 IP、国家、ASN 与主页面/Worker 时区。
+- **明确边界：** 单源返回或结果冲突时不会偷偷套用自动设置；已经打开的浏览器需重新启动才会生效新时区。
 
-### 1. WebGL/GPU 渲染器伪装
-旧版 macOS 145 内核继续使用其所需的 Seed 稳定 Apple Metal 兼容参数。已修复的 macOS `148.0.7778.215.3` 发行版与 CloakBrowser 150 及以上版本以引擎原生 GPU 身份为准，NoTrace 不再把外部 renderer 覆盖叠加到这些源代码级补丁上。
-
-### 2. WebRTC IP 泄露物理隔离
-利用 CloakBrowser 底层的 `--fingerprint-webrtc-ip` 参数，NoTrace 会请求受支持的内核版本在 WebRTC candidate 中呈现已配置的代理出口 IP。浏览器、网络和代理行为仍可能影响泄漏测试，每次更换内核或代理后都应重新运行实时审计。
-
-### 3. UA 与客户端提示 (Client Hints) 一致性
-如果只修改 User Agent 却不改 Client Hints，会产生版本一致性矛盾。NoTrace 为 macOS 145 和较早的 148 修订保留显式 UA、品牌和平台参数；已修复的 `148.0.7778.215.3` 发行版与 CloakBrowser 150 及以上版本按上游对应指导使用引擎原生身份。显式启用伴侣请求头规则时，也只生成浏览器原本会主动发送的低熵提示，不把高熵提示强塞给所有请求。macOS 145 内核仍会返回空 `bitness`，实时审计会明确报告该上游限制。
-
-每个账号还拥有版本化身份契约：不可变 `profile_id`、永久环境编号、`hardware_profile_id`、固定 GPU bucket、渲染身份版本、真实内核版本和真实浏览器引擎版本。Picker 只保留两种内部一致模板：受支持新内核使用“本机原生”，旧内核使用“稳定多账号”兼容模板；不向用户暴露会把 CPU、GPU、屏幕和 UA 组合成矛盾身份的独立滑杆。
-
-### 4. 可选的旧版 Canvas 与 Audio 噪声扰动
-以下页面 hook 仅在 `CLOAK_COMPANION_PAGE_SPOOF=1` 时启用；默认由内核 Seed 负责原生指纹隔离。
-
-- **Canvas 噪声**：如果持续扭曲 Canvas 画布会导致网页图像绘制异常。NoTrace 仅在网页调用 `toDataURL` 和 `toBlob` 导出图像时拦截，临时为 8 个像素注入微小的 Seed 颜色偏置，提取数据后**立刻恢复像素原状**。这会产生按账号区分、对同一 Seed 稳定的输出，且不会故意改变可见画布。
-- **Audio 噪声**：拦截 `OfflineAudioContext.startRendering` 生成的音频信号，并在返回的 `AudioBuffer` 采样点中，按特定步长注入 $10^{-7}$ 级别的微小偏置，从而干扰 Audio 唯一指纹。
-
-### 5. Web Worker 级时区物理同步
-普通插件无法将时区脚本注入到 Web Workers 线程中运行。NoTrace 在启动时同时应用 `--fingerprint-timezone` 参数与 `TZ` 环境变量，使受支持的内核版本能够对齐主页面与 Web Workers 的时区。
-
-### 6. 旧版页面 hook 的掩码（仅显式启用时）
-- 将所有劫持逻辑隐藏于 Proxy 之下，并修改 `Function.prototype.toString`，使每一个被 hook 的原生函数仍然返回 `[native code]`。
-- 插件**不会**在 `window` 上留下任何属性。掩码状态保存在闭包里，调用方通过被 patch 的 `toString` 本身取回，因此没有任何页面全局变量可以指认本产品、关联共用它的多个账号，或把掩码关掉。
+### 3. 为 macOS 高频运维而生：AES-256-GCM 备份、稳定 TCC 与 Codex OAuth Broker
+- **你能立刻得到什么：** 换机或重装把全部账号打包成一个本机加密文件安全迁移；麦克风、摄像头与蓝牙 Passkey 权限不反复弹窗；多号 ChatGPT/Codex OAuth 授权自动保活且绝不撞坏轮换令牌。
+- **底层依据：**
+  - **`.ntrace` 加密备份：** 按 1 MiB 分帧使用 **AES-256-GCM** 认证加密（`scrypt` 派生密钥，口令不落盘），导入前完整校验 SHA-256 清单、预览重名冲突，并以原子重命名提交、失败自动回滚。
+  - **macOS 原生权限与持久图标：** 为本机 `-notrace` 运行副本注入隐私描述并使用持久身份签名，减少系统授权反复打断；写入 Finder 级自定义绿色图标，内核更新不丢失。
+  - **Codex OAuth 保活与无头 Broker：** 记录唯一刷新权威（`notrace` / `codex` / `cpa` / `cockpit` / `broker`），防止多个工具并发消耗同一 `refresh_token`；支持显式切换授权账号、官方重置卡核销，以及一键向 Cockpit / CPA 投递只读 `access_token`（详见 [`docs/NOTRACE-BROKER.md`](docs/NOTRACE-BROKER.md)）。
+- **明确边界：** 备份口令丢失无法找回；macOS 仍要求用户亲自点击批准第一次系统蓝牙弹窗。
 
 ---
 
-## ⚙️ 内置 Rust 多线程代理中转守护程序
+## 极简上手
 
-Chromium 自身并不原生支持带有用户名密码认证的 SOCKS5 代理 (`socks5://user:pass@host:port`)。
+**前置要求：** `macOS 12+`（独立 Chromix 内核需 Apple Silicon）、`Xcode Command Line Tools`、`Rust 稳定版`、`Node.js 20+` 与 `npm`。无需私有签名证书（未配置本地证书时安装脚本会自动回落为 ad-hoc 签名）。
 
-NoTrace Browser 在 CLI 内部直接集成了一个用 Rust (基于 Tokio 与 Rustls 库) 编写的**多线程代理中转守护进程 (Proxy Relay)**。
-- **自动生命周期管理**：当拉起配置了认证代理的账号时，CLI 会自动在后台开启该代理中转，随机绑定一个本地空闲 TCP 端口，通过 Socks5 握手自检成功后引导浏览器连接该端口。
-- **零资源泄漏**：主进程退出时，Relay Supervisor 会自动销毁后台中转程序，防止残留进程占用系统端口和套接字。
-- **支持协议**：SOCKS5 (无认证 / 用户名密码认证)、HTTP 以及 HTTPS (使用 Rustls 的 TLS 隧道)。
-
----
-
-## 🛠️ `cloak` 命令行管理工具箱
-
-NoTrace Browser 的每个账号工作区都可以通过编译生成的 `cloak` 命令行工具实现完全的自动化管理。
-
-| 子命令 | 语法结构 | 描述 |
-| :--- | :--- | :--- |
-| **列出活跃账号** | `cloak account list [--json]` | 列出所有处于活跃状态的账号，展示 Seed 种子和代理配置。 |
-| **列出回收站** | `cloak account list-trashed [--json]` | 列出已被移入回收站（软删除）的账号目录。 |
-| **创建账号环境** | `cloak account create <name> [--json]` | 创建一个新的隔离账号工作区，生成并锁定独立的 Seed 指纹。 |
-| **重命名账号** | `cloak account rename <old> <new>` | 重命名账号，同时安全继承其稳定的 Seed 和数据，不影响指纹。 |
-| **软删除账号** | `cloak account delete <name>` | 安全将账号工作区移至回收站，可随时还原。 |
-| **硬删除账号** | `cloak account purge <name>` | 永久从磁盘中擦除账号文件夹的全部数据。 |
-| **还原账号** | `cloak account restore <name>` | 将处于回收站的账号恢复为活跃状态。 |
-| **设置出口代理** | `cloak account set-proxy <name> [url] [--clear]`| 为账号绑定指定的代理服务器 (SOCKS5/HTTP/HTTPS)。 |
-| **设置区域约束** | `cloak account set-region <name> [code] [--clear]`| 绑定地理区域标识，防止国家/时区对齐出现偏差。 |
-| **设置账号分组** | `cloak account set-group <name> [group] [--clear]`| 将账号归入特定的分组，方便批量管理。 |
-| **设置账号标记** | `cloak account set-mark <name> [note] [--clear]`| 为账号添加红色圆圈提醒和可选的 24 字符备注；使用 `--clear` 可取消。 |
-| **语言跟随开关** | `cloak account toggle-locale <name>` | 开启/关闭让浏览器的 Accept-Language 等随出口 IP 自动同步。 |
-| **显示账号配置** | `cloak account show <name> [--json]` | 打印账号环境的所有详细元数据配置。 |
-| **启动浏览器实例**| `cloak launch <name> [--dry-run] [--skip-geo]`| 带指纹参数拉起实例。`--dry-run` 仅输出最终组装的启动 flags。 |
-| **环境自我诊断** | `cloak self-check [--json]` | 校验 CloakBrowser 内核完整性、签名以及插件目录是否准备就绪。 |
-
-### ChatGPT / Codex OAuth 授权保活
-
-Picker 的账号详情页可以连接官方 Codex OAuth。NoTrace 只刷新自己发起并保存的授权，按每天检查、访问令牌到期前 36 小时续期；不会把 ChatGPT 网页 Cookie 当成 OAuth 凭据。活跃账号和回收站账号都参与到期检查，彻底删除账号时对应的私有 OAuth 目录也会一并清理。
-
-同一邮箱在官方 Codex、CPA、Cockpit 中可能是不同的授权链。为避免轮换型 `refresh_token` 被多个程序同时使用，授权状态会记录刷新权威；登记为外部应用后，NoTrace 会停止自动和手动刷新。可用 CLI 显式切换：
-
+### 第一步：克隆仓库并安装 Cloak Picker 与 `cloak` CLI
 ```bash
-cloak auth status <账号>
-cloak auth authority <账号> cockpit   # 由 Cockpit 负责这条授权链
-cloak auth authority <账号> notrace    # 外部应用停止刷新后，切回 NoTrace
-cloak auth refresh-all                 # 只检查到期窗口，不做无条件轮换
-```
-
-已授权环境可直接选择 **切换授权账号**。确认后会归档旧的本机/Broker 授权和 CPA 的只读使用副本，再打开 OAuth 页面。授权成功后，如果环境名原本是旧授权邮箱，且新邮箱没有被其他环境占用，标题、侧栏和复制按钮会使用新邮箱。自定义名称、浏览器目录、环境编号、代理和备注不变。
-
-普通重新授权如果选了不同账号，会提示显式切换，而不会覆盖旧授权；仅邮箱变化但 `account_id` 相同时，仍按同一身份处理。CPA 中带有 `refresh_token` 的外部凭据不会被覆盖。配合新版 Broker，**暂停 CPA 同步** 会把此环境的托管凭据移出 CPA，保留 Broker 授权；只有再次点击 **同步到 CPA** 才会重新创建并恢复同步。
-
-安装 Picker 后，可运行 `packaging/install-auth-refresh.sh` 安装 macOS LaunchAgent。它在登录时和每 24 小时调用一次 App 内已签名的“授权续期后台任务”，但只有到期窗口内的 NoTrace 授权才会实际刷新；重新签名/安装 Picker 时会自动重载既有任务，避免 launchd 缓存旧 CDHash 而报 `OS_REASON_CODESIGNING`。`packaging/uninstall-auth-refresh.sh` 可移除该任务。NoTrace 不会直接修改 Cockpit 的 SQLite、Keychain 或 sidecar 凭据，也不会把刷新成功误报成 CPA/Cockpit 已完成导入。
-
-## 🔐 加密工作区备份与恢复
-
-点击 Cloak Picker 工具栏的 **工作区备份**，即可导出或恢复一个 `.ntrace` 文件。备份包含活跃账号、回收站账号的完整目录，以及 Picker 的分组/账号顺序、折叠与隐藏状态、侧栏宽度和自定义标签；不会打包单独安装的浏览器内核，也不会保存可重建的浏览器缓存、relay 和 companion 运行目录。
-
-- 数据按 1 MiB 分帧流式写入，每帧独立使用 AES-256-GCM 认证加密；密钥由 scrypt（`N=32768`、`r=8`、`p=1`）派生。口令要求 12–1024 个字符，不落盘且无法找回。
-- 加密清单记录每条可移植路径、文件大小、SHA-256 摘要、永久身份 ID 和环境编号。导入预览出现前，会完整认证归档并重新计算所有文件摘要。
-- 路径穿越、符号链接、重复身份、未声明数据、截断、尾随数据和超限归档都会被拒绝。当前上限为 2,000 个账号、500,000 个条目、单文件 64 GiB、总数据 1 TiB。
-- 名称冲突会生成可编辑的重命名建议；环境编号冲突会自动重新分配；相同不可变 `profile_id` 已存在时则阻止重复克隆同一身份。
-- 恢复先解密到同磁盘隔离暂存区，再通过原子重命名提交。多账号提交中途失败时，会回滚已经移动的账号，绝不覆盖本机已有账号目录。
-- 长时间扫描、校验和加解密可在对话框内安全取消；核心会在有界分块之间检查取消信号并删除临时产物。进入很短的原子提交阶段后则允许提交完成，不会在重命名中途强杀。
-
-每个账号目录都包含 `.cloak-profile.json` 和两份私有备份副本；主文件或备份损坏时会自动用有效副本修复。永久环境编号在重命名后保持不变并显示于账号详情，但不会在 Dock 图标上显示数字角标。
-
-### 独立指纹内核与多会话（2026-10-05）
-
-本机可选择 BSD-3-Clause 开源的 [Chromix 152.0.7977.82](https://github.com/xiaozhou26/Chromix/releases/tag/v152.0.7977.82)，不使用 CloakBrowser 的许可或席位服务。这不是破解旧二进制，而是替换指纹内核；原 CloakBrowser 版本和许可证文件均保留。候选压缩包固定 SHA-256，安装后校验主程序及 Framework 哈希、版本、签名和 TCC 声明。
-
-```bash
-cd "$(git rev-parse --show-toplevel)" && bash packaging/install-independent-engine.sh
-cd "$(git rev-parse --show-toplevel)" && bash packaging/install-cloak-picker-app.sh
-cd "$(git rev-parse --show-toplevel)" && bash packaging/switch-independent-engine.sh activate
-```
-
-切换前须退出浏览器和 Picker。激活脚本会完整克隆并逐文件核对 `Accounts`，保存旧指针后原子切换；已激活时重复运行不会再切换。它保留账号 Seed 和存储，但更换指纹算法、GPU 模板和 Chromium 版本会改变部分网站可见指纹，不保证与旧内核字节级相同。正式启动仍走 LaunchServices；独立内核不读取/发送许可 key，不受单席位限制，也不关闭 Chromium sandbox。
-
-- 已接入原生 Seed / Canvas 指纹、按账号固定的 Apple GPU 模板、主线程与 Worker 时区、8 核 / 8 GiB 模板，以及与真实 152 版本一致的 UA / UA-CH。原生 UA-CH 保留，不传入会清空高熵提示的原始 `--user-agent`；该内核的品牌参数为 `Google Chrome`，不能沿用旧内核的 `Chrome` token。
-- WebRTC 使用 `disable_non_proxied_udp` 防止绕过代理，不声称支持旧内核的出口 IP 改写；依赖 UDP 的实时通话需站点支持 TCP/TURN。Audio 保持原生，两个 Seed 的 Audio hash 相同，与本机旧 151 基线一致。功能测试通过不等于所有网站永不要求挑战。
-- 选择独立内核后，原 CloakBrowser 定时更新器只验收并保留它，不会自动切回单席位内核。新 Chromix 版本须重新验收；154 macOS 产物未通过实际指纹参数测试，不能仅凭版本号升级。
-- 完整降级使用 `packaging/switch-independent-engine.sh restore <激活时输出的快照目录>`：恢复旧内核和切换前账号，切换后数据另存 `.noindex` 目录。不要仅切回旧内核再让旧版直接写已升级的 profile。
-- 回滚快照根目录默认仍是 `~/.cloakbrowser/backups`。如需统一归类到外部目录，可在**备份和恢复两次**使用同一个绝对路径覆盖：`CLOAK_BACKUP_ROOT="/绝对路径/账号快照" bash packaging/switch-independent-engine.sh backup`；恢复时同样设置该变量。脚本拒绝符号链接和账号工作区内的路径，旧命令保持兼容。
-- 真实默认 `~/.cloakbrowser` 执行 `backup` 或 `activate` 时，会在唯一 iCloud 根目录生成无密码 tar.gz 归档，并先完整解压校验；测试临时根目录不会触发。归档成功不会自动删除本机快照，上传和清理仍单独验收。恢复可用 `packaging/restore-independent-snapshot-archive.sh <归档.tar.gz>`，只取回并校验，不覆盖现行账号或内核。
-- 更新器和授权续期 LaunchAgent 的旧 plist 也统一备份到这个根目录；根目录不可用或不可写时，安装脚本会停止并保留现行 plist，不会回落到本机旧备份目录。
-- 回滚快照含浏览器登录数据库（例如 Cookies、Login Data、IndexedDB）。在用户已开启 iCloud 高级数据保护且归档只放私有 iCloud 根目录的前提，默认使用无密码压缩归档；不要公开分享、复制到不受信任云盘或把旧 OAuth 文件覆盖到现行 Broker 凭据。源码、账号包和启动配置统一平铺在同一根目录，用文件名区分，不再依赖子目录分类。
-
-验收：`node selftest/run-independent-multisession.mjs` 验证三会话正式启动、原生 Canvas 区分、存储隔离和重启稳定；`bash packaging/verify-challenge-contract.sh` 核对 Rust/Bash 参数与浏览器实际能力。
-
-### 启动体验与版本回滚（新增）
-
-- **回收站可临时启动**：回收站账号可直接启动查看，关闭后仍保留在回收站；只有显式点击“恢复”才会重新变为活跃账号。
-- **不阻塞界面**：Tauri 选择器把文件、GeoIP、代理中继和浏览器启动放到后台 worker；慢代理不会冻结账号列表。
-- **一次预检**：点击启动时由核心完成一次隐私/出口检查并直接启动，不再先完整预检、再重复查询一次。
-- **可取消、可重试**：启动检查期间按钮切换为“取消”；取消标记会中断 Geo 等待，并在真正创建浏览器进程前再次熔断。失败或取消后可直接重试，不改变账号 Seed、代理或 profile。
-- **严格限时与双源共识**：`ipwho.is`、`ipinfo.io`、`geojs.io` 单轮并行查询 4 秒；规范化后的公网 IP、国家、时区和 ASN 至少 2/3 一致，才采用自动设置。单源、冲突或不可用会提示；首轮未达成共识会用新连接再试一轮。
-- **按当前出口检查**：“检查出口”和新启动都重新查询，即使代理地址没变也不沿用旧节点。新版不读写旧的五分钟 GeoIP 磁盘缓存，也不删除历史文件。详情区分别显示预期区域标签、已核验的出口国家/地区和 IANA 时区；GeoIP 不证明物理位置。运行中的浏览器需重新启动才能采用新的启动时区。
-- **启动诊断**：界面显示实际引擎版本、出口核验结果和预检/启动耗时，不回传代理密码。优先使用账号显式代理；没有账号或进程显式代理时，macOS 按每个查询网址选取系统直连、手动 HTTPS 隧道或 SOCKS 路径。遇到未解析的自动代理不偷偷直连。
-- **单实例与窗口恢复**：重复打开选择器会聚焦已有窗口；浏览器账号窗口会恢复上次合法尺寸/位置，也可用 `CLOAK_WINDOW_GEOMETRY=x,y,width,height` 明确指定。
-- **挑战信号**：实机审计同时检查挑战页 DOM/iframe 与 [Cloudflare 官方响应信号](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/) `cf-mitigated: challenge`；嵌入式 Turnstile widget 与阻断式 Challenge Page 分开报告，不把正常控件误判成整页阻断。
-- **官方测试密钥回归**：`--site cloudflare-turnstile-test` 只在本地合成页面使用 [Cloudflare 官方 dummy sitekey/secret](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)，验证 widget、dummy token 与 Siteverify；测试凭据不会进入生产账号配置。
-- **界面可见**：账号页的“挑战兼容”按钮在后台启动临时 profile，并显示版本一致性、widget、Siteverify 与阻断页四个结果；失败后可直接重试，临时目录自动清理。
-- **签名更新与回滚**：更新器把官方 JavaScript wrapper 精确锁定为 `0.7.3`，由它完成许可证路由、SHA256 与 Ed25519 清单验签；NoTrace 只负责候选隔离、本地/实时门禁和 `current` 原子切换。wrapper、引擎、TCC、签名、回滚、实时挑战与原生 Picker E2E 的准入状态统一记录在 [`packaging/cloakbrowser-compatibility.json`](packaging/cloakbrowser-compatibility.json)，未知或未批准的 macOS 引擎会在 staging 前停止。`CLOAK_BROWSER_PIN=完整版本号` 表示请求该精确版本；已安装版本之间可执行：
-
-  ```bash
-  # 仅查看已安装版本
-  ./packaging/rollback-chromium.sh --list
-  # 先演练，不改 current
-  DRY_RUN=1 ./packaging/rollback-chromium.sh 145.0.7632.109.2
-  # 关闭所有 Cloak Chromium 后再切换；旧版本保留，可再次切回
-  ./packaging/rollback-chromium.sh 145.0.7632.109.2
-  ```
-
-  该脚本只切换本机已有且版本自洽的目录，支持 `<版本>-pro`、`<版本>-notrace` 与 `<版本>-pro-notrace`，不改动账号 Seed、时区、WebRTC 或伴侣扩展隐私契约。已确认存在 `browserTampering` 回归的 macOS `150.0.7871.114.3` 被精确禁用；只有后续修复版通过本地门和有头实时门后才会提升为 `current`。
-
-- **可替换引擎边界**：核心通过 `CLOAK_BROWSER_BIN` / `CLOAK_BROWSER_ROOT` 解析外部 Chromium-compatible 二进制，并始终以真实 `--version` 生成 UA/Client Hints 与诊断。未来自有引擎只需满足同一启动/版本/隐私契约，不需要把选择器耦合到 CloakBrowser 私有补丁。
-- **兼容边界透明**：[Cloudflare 官方仅支持当前及前两个主版本，并说明深度修改的浏览器支持有限](https://developers.cloudflare.com/cloudflare-challenges/reference/supported-browsers/)。因此本轮不把 145 伪装成新版本；兼容测试通过代表当前合成链路正常，不承诺所有真实站点永不发起挑战。
-
----
-
-## 🍎 macOS 原生桌面体验与 TCC 系统权限修护 (macOS 专属)
-
-NoTrace Browser 针对 macOS 系统环境进行了深度的专属适配：
-
-- **顽固的绿色桌面图标**：Chromium 在更新 PWA 快捷方式时会自动重写并覆盖 `app.icns`，导致自定义图标丢失。NoTrace 通过 `NSWorkspace setIcon:forFile:` 接口，强行在 Bundle 根目录下设置 Finder 级的自定义 Custom Icon (`kHasCustomIcon` 属性与 `Icon\r` 资源文件)。这使得 LaunchServices 和 Dock 能持久锁定绿色的应用图标，**即使浏览器内核重构更新也不会丢失**。
-- **稳定的 TCC 权限身份**：更新器绝不改写 wrapper 管理的 `chromium-<版本>[-pro]` 来源目录，而是为本机复制一份明确标记的 `chromium-<版本>[-pro]-notrace` 运行副本，补入麦克风、摄像头和蓝牙隐私描述，并使用长期本地证书签名。新下载的官方压缩包由锁定的 wrapper 校验 checksum 与签名 manifest；已存在的缓存命中只能重新检查包体签名结构，不会被误称为“刚刚重新验签”。来源缓存独立保留，本地运行副本不会被打包或分发。所有账号入口仍统一通过 LaunchServices 启动。
-
----
-
-## 📁 运行时路径与目录说明
-
-* **日常 PWA 应用路径**：`~/Applications/Chromium Apps.localized/NoTrace Browser.app`
-* **wrapper 管理的 CloakBrowser 来源缓存**：`~/.cloakbrowser/chromium-<version>[-pro]/Chromium.app/Contents/MacOS/Chromium`
-* **本机 TCC 运行副本**：`~/.cloakbrowser/chromium-<version>[-pro]-notrace/Chromium.app/Contents/MacOS/Chromium`
-* **主账号默认 Profile 路径**：`~/Library/Application Support/NoTrace Browser/Profiles/main`
-* **多账号隔离沙盒目录**：`~/Library/Application Support/NoTrace Browser/Accounts/<name>`
-
----
-
-## 🚀 安装与部署
-
-### 前置步骤：单独获取 CloakBrowser 内核
-请按当前[官方安装说明](https://github.com/CloakHQ/CloakBrowser#install)完成首次下载或启动，确保 Chromium 应用包存在于 `~/.cloakbrowser/chromium-*` 下（也支持可选的 `~/.cloakbrowser/current` 软链接）。请根据上游当前条款选择无 key、免费 key 或付费层级。NoTrace 不会创建或内嵌许可证 key；后续更新由精确锁定的官方 wrapper 完成下载与许可证验证。
-
-### 第一步：克隆仓库并编译账号选择器
-构建前需要 macOS 12 或更高版本、Xcode Command Line Tools、稳定版 Rust 工具链，以及带 npm 的 Node.js 20 或更高版本。当前端依赖缺失或与 `package.json` 不一致时，安装脚本会自动执行 `npm ci`。
-
-如果您希望使用直观的原生多账号图形选择器（基于 Tauri 开发的日间模式界面）：
-```bash
-# 构建 Tauri 账号选择器并安装至 /Applications/Cloak Picker.app
+git clone https://github.com/GravityPoet/notrace-browser.git
+cd notrace-browser
 ./packaging/install-cloak-picker-app.sh
 ```
+脚本会自动编译 Tauri 桌面工作台与内置 `cloak` 命令行工具，并安装到 `/Applications/Cloak Picker.app`。
 
-### 第二步：修护带标记的本机 TCC 运行副本
-更新器会自动处理 `-notrace` 副本。以下命令也可幂等修复这个本机运行副本，或处理位于官方缓存之外的自备 Chromium：
+### 第二步：安装并激活一个指纹浏览器内核
+**方案 A — 开源 BSD-3-Clause Chromix 152（Apple Silicon，无厂商单席位限制）：**
 ```bash
-./packaging/patch-chromium.sh
+./packaging/install-independent-engine.sh
+./packaging/rollback-chromium.sh 152.0.7977.82-notrace
 ```
-*提示：CloakHQ 当前二进制许可文字禁止修改所有官方版本，且没有“个人自用”例外。脚本因此拒绝改写无后缀的 wrapper 缓存 `chromium-<版本>[-pro]` 目录。本机 `-notrace` 派生副本是用户明确选择的本地行为，不会进入本仓库或被重新分发；使用者仍需自行承担上游条款责任。*
+*（若本机已有 CloakBrowser 账号并准备迁移，请先退出浏览器与 Picker，改用 `./packaging/switch-independent-engine.sh activate`，脚本会先完整快照并校验整个 `Accounts` 目录再原子切换。）*
 
-### 第三步：安装签名更新候选链
+**方案 B — 单独获取 CloakBrowser 内核：**
+按 [CloakBrowser 官方安装说明](https://github.com/CloakHQ/CloakBrowser#install) 下载内核到 `~/.cloakbrowser/chromium-*`，随后通过 `./packaging/update-chromium.sh` 验收并生成本机 `-notrace` 副本（或用 `./packaging/rollback-chromium.sh --list` 查看并选中已安装版本）。
 
+### 第三步：自检并启动你的第一个隔离账号
 ```bash
-# 只读判断，不下载、不切换
-DRY_RUN=1 ./packaging/update-chromium.sh
-# 安装或刷新每日候选检查
-./packaging/install-updater.sh
-# 关闭所有 Cloak 窗口后，运行有头门禁并提升合格候选
-CLOAK_UPDATE_LIVE_GATE=1 ./packaging/update-chromium.sh
-# 查看保留的所有可回滚版本
-./packaging/rollback-chromium.sh --list
-```
-
-更新器不会静默提升候选：官方 wrapper 对新下载的官方压缩包执行 SHA256 与 Ed25519 签名 manifest 校验，NoTrace 不改写 wrapper 来源缓存，只生成带长期本地签名的 `-notrace` 副本；只有该副本通过兼容矩阵、本地契约和有头挑战审计，才会原子切换 `current`。每次切换还会写入 `current.sha256`；该文件缺失、无效或与当前二进制不一致时，Picker 与 `cloak self-check` 都会明确显示来源状态并停止托管启动。NoTrace 应用自身的每次发布另由真实 macOS 窗口与 WKWebView E2E 门禁拦截。macOS `150.0.7871.114.3` 已因可复现的 `browserTampering` 回归被精确禁用。
-
-### 第四步：应用原生绿色 Dock 图标
-默认的 PWA 图标会在白底中内嵌一个绿色的缩略图。通过以下脚本将其替换为精美、全画幅的 macOS 绿底图标：
-```bash
-./packaging/set-pwa-icon.sh
+"/Applications/Cloak Picker.app/Contents/MacOS/cloak" self-check
+"/Applications/Cloak Picker.app/Contents/MacOS/cloak" account create demo-01
+"/Applications/Cloak Picker.app/Contents/MacOS/cloak" launch demo-01
 ```
 
-### 第五步：安装时区同步浏览器插件
-1. 在浏览器中打开 `chrome://extensions`。
-2. 开启右上角的 **开发者模式 (Developer mode)**。
-3. 点击 **加载已解压的扩展程序 (Load unpacked)**，并选择本仓库下的 `extension/cloak-companion/` 目录。
-4. 点击工具栏的插件图标，勾选 **自动匹配当前 IP**。
+预期输出：
+```text
+account : demo-01
+seed    : 847291034
+status  : active
+group   : -
+mark    : -
+profile : /Users/<你的用户名>/Library/Application Support/NoTrace Browser/Accounts/demo-01
+region  : -
+locale  : off
+proxy   : direct
+launched: demo-01 (pid 48210)
+engine  : Chromium 152.0.7977.82
+timing  : preflight 312 ms + launch 184 ms
+proxy   : direct
+exit ip : <当前出口 IP>
+```
+
+也可以直接打开图形界面管理账号：
+```bash
+open -a "Cloak Picker"
+```
+
+> **快速排障：** 若启动提示运行时来源校验未通过，先运行 `"/Applications/Cloak Picker.app/Contents/MacOS/cloak" self-check --json` 检查 `current` 与 `current.sha256`，再用 `./packaging/rollback-chromium.sh --list` 确认并重新指向已校验版本。
 
 ---
 
-## 🔍 指纹防关联审计与状态验证
+## 谁最适合立刻用上它
 
-本仓库提供本地契约检查与有头实时审计脚本。外部站点的检测结果只是特定时点的观测，不是永久保证；每次更换 CloakBrowser 版本、代理或网络路径后，都应对实际环境重新运行。
+- **AI / Codex 多号重度用户：** 稳定隔离多个 ChatGPT / Codex 账号环境，支持一键安全切换授权身份、后台定时续期，并与 CPA / Cockpit 协作而不撞坏 `refresh_token`。
+- **多账号业务操作者（Web3 / 跨境电商 / 社媒运营）：** 甩掉每月 $50–$300 的卡顿 Electron 订阅，在一台 Mac 上用原生速度管理分组、标签、独立代理出口与加密迁移。
+- **重视安全与可控性的研发团队 / 独立开发者：** 源码透明可审计，全套 `cloak ... --json` CLI 可直接接入自动化脚本，敏感数据全部加密留在本机。
 
-### 运行 headed 实时审计
-要查看当前浏览器在有头模式下的具体指纹得分：
+---
+
+## 信任边界与商业授权
+
+- **源码可见，保留所有权利：** 本仓库中的 NoTrace Browser 源码与原创资源采用[源码可见、保留所有权利](LICENSE)方式公开，供审阅与评估。未经版权方事先书面许可，不得复制、修改、再分发、转授权或商业销售。
+- **严格的第三方内核边界：** 本仓库**不打包、不上传、不再分发** CloakBrowser 二进制内核。上游 MIT wrapper 与 CloakBrowser 二进制条款由 [CloakHQ 官方许可](https://github.com/CloakHQ/CloakBrowser/blob/main/BINARY-LICENSE.md)独立管辖；独立 Chromix 152 内核保留其上游 BSD-3-Clause 声明。完整发布门禁见 [`docs/RELEASE-CONTRACT.md`](docs/RELEASE-CONTRACT.md)。
+- **商业授权、团队部署与定制构建：** 如果你的团队或企业需要商业使用授权、内部签名分发版本、定制集成或专属技术支持，欢迎通过 [GitHub Issues](https://github.com/GravityPoet/notrace-browser/issues/new?title=Commercial+Licensing+Inquiry) 提交商业授权咨询，或通过 [`@GravityPoet`](https://github.com/GravityPoet) 联系作者。
+
+---
+
+## 完整技术参考（按需展开）
+
+<details>
+<summary><strong>1. <code>cloak</code> 命令行完整速查表</strong></summary>
+
+全部账号与授权工作流均可通过 `/Applications/Cloak Picker.app/Contents/MacOS/cloak`（或 `cargo run -p cloak-cli -- ...`）脚本化执行。
+
+| 命令 | 语法 | 说明 |
+| :--- | :--- | :--- |
+| **列出活跃账号** | `cloak account list [--json]` | 查看全部活跃账号及 Seed、分组、标记、区域、语言和代理状态。 |
+| **列出回收站** | `cloak account list-trashed [--json]` | 查看已软删除的回收站账号。 |
+| **创建账号** | `cloak account create <name> [--json]` | 创建独立沙盒目录并生成固定随机 Seed。 |
+| **重命名账号** | `cloak account rename <old> <new> [--json]` | 修改显示名称，保留不可变 `profile_id` 与指纹 Seed。 |
+| **移入回收站** | `cloak account delete <name>` | 软删除账号（回收站内仍可临时启动查看，关闭后保持在回收站）。 |
+| **彻底删除** | `cloak account purge <name>` | 永久擦除账号目录及其私有 OAuth 授权目录。 |
+| **恢复账号** | `cloak account restore <name> [--json]` | 将回收站账号恢复为活跃状态。 |
+| **配置代理** | `cloak account set-proxy <name> [url] [--clear] [--json]` | 绑定或清空 `SOCKS5` / `HTTP` / `HTTPS` 上游代理。 |
+| **设置预期区域** | `cloak account set-region <name> [code] [--clear] [--json]` | 设置地理区域标签，供启动出口核验对照。 |
+| **设置分组** | `cloak account set-group <name> [group] [--clear] [--json]` | 将账号归入 Picker 管理分组。 |
+| **设置标记** | `cloak account set-mark <name> [note] [--color COLOR] [--clear] [--json]` | 添加带颜色的提醒标记与最长 24 字符备注。 |
+| **语言跟随开关** | `cloak account toggle-locale <name> [--json]` | 开启或关闭随出口 IP 自动对齐 `Accept-Language`。 |
+| **查看详情** | `cloak account show <name> [--json]` | 输出该账号的完整元数据配置。 |
+| **启动实例** | `cloak launch <name> [--dry-run] [--skip-geo] [--json]` | 启动账号浏览器（`--dry-run` 仅打印启动参数，不拉起进程）。 |
+| **授权状态** | `cloak auth status <name>` | 查看当前账号的 OAuth 授权与刷新权威状态。 |
+| **授权登录 / 续期** | `cloak auth login <name>` / `cloak auth refresh <name>` | 发起官方 Codex OAuth 登录，或续期到期窗口内的 NoTrace 授权。 |
+| **设置刷新权威** | `cloak auth authority <name> <notrace\|codex\|cpa\|cockpit\|broker>` | 声明由哪个应用负责刷新令牌，避免多端并发撞坏 `refresh_token`。 |
+| **推送至 Broker** | `cloak auth broker-push <name> --endpoint <url>` | 将本机授权推送至 `notrace-broker`（需设置 `NOTRACE_BROKER_ADMIN_KEY`）。 |
+| **批量检查续期** | `cloak auth refresh-all` | 扫描活跃与回收站账号，仅刷新进入到期窗口的 NoTrace 自管授权。 |
+| **环境自检** | `cloak self-check [--json]` | 校验当前内核 `current.sha256`、代码签名与伴侣扩展路径。 |
+
+兼容启动脚本支持传入可选目标网址（默认打开 `https://chatgpt.com/`，参数直传 Chromium 不做 shell 拼接）：
 ```bash
-node selftest/run-live-challenge-audit.mjs --headed --site browserscan --site fingerprintjs
+./packaging/launch-account.sh <name> [https-url]
 ```
 
-审计指定代理时必须使用正式代理入口，以便 GeoIP、时区、语言和 WebRTC 同步生成：
+</details>
+
+<details>
+<summary><strong>2. 指纹机制、签名更新候选链与实机审计命令</strong></summary>
+
+### 身份契约与内核策略
+- **版本化身份契约：** 每个账号保存 `.cloak-profile.json` 及两份私有备份副本（损坏自动修复），锁定不可变 `profile_id`、永久环境编号、`hardware_profile_id`、固定 GPU bucket、渲染身份版本与实际内核版本。
+- **Native-First 原则：** 现代 CloakBrowser（`148.0.7778.215.3`、`151`–`156`）与 Chromix `152` 直接采用内核原生 GPU 与 UA-CH 身份，不再额外叠加破坏高熵提示的 `--user-agent` 或外部 renderer 覆盖。旧版页面级 Canvas/Audio 噪声钩子默认关闭，仅在显式设置 `CLOAK_COMPANION_PAGE_SPOOF=1` 时启用。
+- **WebRTC 处理：** CloakBrowser 版本通过 `--fingerprint-webrtc-ip` 呈现配置出口 IP；独立 Chromix 152 使用 `disable_non_proxied_udp` 阻止绕过代理的 UDP 泄露（依赖 UDP 的实时音视频需站点支持 TCP/TURN）。
+- **签名候选更新与原子回滚：** 更新器锁定官方 MIT wrapper `0.7.3`（SHA256 + Ed25519 清单验签），绝不改写 wrapper 来源缓存，仅生成本地签名的 `-notrace` 运行副本，精确拦截已知回归版本（如 macOS `150.0.7871.114.3`），通过本地与有头门禁后原子切换 `current`；若已启用独立 Chromix 内核，定时更新器会校验并保留该选择，不会静默切回单席位内核。
+
 ```bash
-node selftest/run-live-challenge-audit.mjs --headed --proxy-server http://127.0.0.1:7897 --site browserscan --site creepjs
+# 只读演练更新决策
+DRY_RUN=1 ./packaging/update-chromium.sh
+
+# 安装每日候选检查，或在关闭所有浏览器窗口后运行有头门禁并提升候选
+./packaging/install-updater.sh
+CLOAK_UPDATE_LIVE_GATE=1 ./packaging/update-chromium.sh
+
+# 查看或原子切换已保留的任意已验收内核版本
+./packaging/rollback-chromium.sh --list
+./packaging/rollback-chromium.sh <版本号>
 ```
 
-### 运行自动化一致性验证
-验证 wrapper/引擎兼容矩阵、CLI 参数、扩展绑定、无头隐私环境和真实 macOS Picker 发布形态：
+### 自动化验证与有头实时审计
+外部站点检测结果属于特定时点的实测观察，更换内核或代理后建议重新运行：
+
 ```bash
+# 兼容矩阵、隐私契约与签名 macOS 原生 Picker E2E
 node packaging/audit-cloakbrowser-compatibility.mjs
 ./packaging/verify-challenge-contract.sh
 ./packaging/test-picker-native-e2e.sh
+
+# 独立 Chromix 三会话隔离、Canvas 区分与重启稳定性验收
+node selftest/run-independent-multisession.mjs
+
+# 通过真实代理出口执行有头指纹审计
+node selftest/run-live-challenge-audit.mjs --headed --proxy-server http://127.0.0.1:7897 --site browserscan --site creepjs
 ```
 
-实时审计还会记录 Cloudflare/Turnstile 的挑战页信号（例如 `cf-chl-*`、Turnstile iframe、`Just a moment`），把“页面加载成功但实际被挑战拦截”单独标出来；这不是绕过挑战，而是让升级或代理故障可定位、可恢复。
+</details>
 
-### 验证目标
-* **`navigator.webdriver`**：确认实时页面未暴露自动化状态。
-* **WebRTC 真实 IP 泄漏**：确认 candidate 未暴露真实局域网或公网 IP。
-* **BrowserScan**：记录当前内核版本的 Bot Detection 结果。
-* **CreepJS**：检查 headless / stealth 警示与渲染器一致性。
-* **FingerprintJS Pro**：对比同一账号内 Visitor ID 的稳定性与不同账号之间的区分度；欺诈/代理评分应视为站点依赖结果。
+<details>
+<summary><strong>3. <code>.ntrace</code> 加密备份规格、OAuth Broker、目录映射与已知限制</strong></summary>
+
+### 加密工作区备份（`.ntrace`）
+在 Cloak Picker 工具栏点击 **工作区备份** 即可导出或恢复：
+- **备份范围：** 包含全部活跃与回收站账号目录，以及分组/账号顺序、折叠与隐藏状态、侧栏宽度和自定义标记；排除单独安装的浏览器内核及可重建缓存/中继目录。
+- **加密与安全校验：** 按 1 MiB 分帧流式写入 **AES-256-GCM** 认证密文，密钥由 `scrypt`（`N=32768`、`r=8`、`p=1`）派生；口令需 12–1024 字符且永不落盘。导入预览前完整验签并校验所有文件 SHA-256，拒绝路径穿越、符号链接与重复不可变 `profile_id`，支持同磁盘暂存原子提交与失败回滚（上限：2,000 个账号、500,000 个条目、单文件 64 GiB、总量 1 TiB）。
+
+### 无头 OAuth Broker 与定时保活
+- 运行 `./packaging/install-auth-refresh.sh` 安装 macOS LaunchAgent（登录时与每 24 小时检查一次，仅在到期前 36 小时窗口内刷新 NoTrace 自管授权；卸载运行 `./packaging/uninstall-auth-refresh.sh`）。
+- 如需部署无头刷新权威服务、SSH 故障切换隧道、官方重置卡核销及一键向 Cockpit Tools / CPA 投递只读凭据，请参阅 [`docs/NOTRACE-BROKER.md`](docs/NOTRACE-BROKER.md)。
+
+### 运行时路径与可选增强
+- **Cloak Picker 桌面端：** `/Applications/Cloak Picker.app`
+- **日常 PWA 快捷应用：** `~/Applications/Chromium Apps.localized/NoTrace Browser.app`（执行 `./packaging/set-pwa-icon.sh` 锁定全画幅绿色 Dock 图标）
+- **wrapper 来源缓存：** `~/.cloakbrowser/chromium-<version>[-pro]/Chromium.app/Contents/MacOS/Chromium`
+- **本机 TCC 运行副本：** `~/.cloakbrowser/chromium-<version>[-pro]-notrace/Chromium.app/Contents/MacOS/Chromium`（需修复 TCC 声明时可幂等运行 `./packaging/patch-chromium.sh`）
+- **多账号隔离目录：** `~/Library/Application Support/NoTrace Browser/Accounts/<name>`
+- **伴侣扩展（可选手动加载）：** 如需在独立窗口中手动控制出口 IP 时区同步，可在 `chrome://extensions` 开启开发者模式后加载 `extension/cloak-companion/`。
+
+### 已知限制与避坑说明
+- **首次蓝牙 / Passkey 授权：** macOS 要求用户亲自点击批准第一次蓝牙授权；使用持久签名证书后，后续新建账号与同证书内核更新不会反复弹窗，ad-hoc 签名在重编后可能需要重新批准一次。
+- **内置网页翻译不可用：** ungoogled-chromium 剥离了 Google 网络端点（`chrome.9oo91e.qjz9zk`），右键内置翻译会失败；请改用已解压的第三方翻译扩展。
+- **独立 PWA 图标启动限制：** 从 Dock/Launchpad 直接点开的单个 PWA 无法接收 `--proxy-server` 等运行参数；需要严格代理与指纹隔离时请从 **Cloak Picker** 或 `cloak launch` 启动。
+
+</details>
 
 ---
 
-## ⚠️ 局限性与避坑指南
-
-* **蓝牙 / Passkey 授权范围**：macOS 强制要求用户亲自批准第一次蓝牙授权，普通应用不能静默代点“允许”。完成这一次授权后，Picker、CLI 与账号启动器都会复用带长期证书的 Chromium 身份；新建账号以及使用同一证书签名的内核更新不会再次弹出系统蓝牙窗口。只有删除/更换签名证书或强制改回 ad-hoc 时，才需要对新 TCC 身份再批准一次。网页自己的 Passkey 选择器与这项 macOS 权限彼此独立，仍可能正常显示。
-* **内置网页翻译不可用**：CloakBrowser 采用了 *ungoogled-chromium* 编译版，在网络底层剥离了 Google 域名（重定向至 `chrome.9oo91e.qjz9zk`）和 Chrome 应用商店接口。因此，Chromium 右键的“翻译此页”会报错失效。
-  * *避坑方案*：将您喜欢的翻译插件打包为 **已解压的扩展程序** (unpacked) 并在您的账号 Profile 页面手动加载即可。
-* **原生 PWA 的启动参数限制**：如果您从 Launchpad 或 Dock 直接点击创建的单 PWA 应用，macOS 的快捷方式机制不支持在启动时追加命令行 flag（例如 `--proxy-server` 或 `--fingerprint-webrtc-ip` 无法直接传入）。如需要严格的代理隔离与高级 Seed 指纹防关联，请务必使用 **多账号选择器 (Cloak Picker)** 启动独立实例。
-
----
-
-## 🤝 致谢与致敬 (Credits & Acknowledgements)
-
-NoTrace Browser 负责编排用户单独获取的 **CloakBrowser** Chromium 内核，并增加 macOS 原生选择器、账号工作区管理、代理工具和伴侣扩展集成。上游 wrapper 与二进制有各自的授权和发布条款；NoTrace 不捆绑内核二进制，用户与分发者应查阅当前 [CloakBrowser 二进制许可](https://github.com/CloakHQ/CloakBrowser/blob/main/BINARY-LICENSE.md)。
+<p align="center">
+  准备摆脱高价卡顿的 Electron 订阅壳，换回真正属于你的 macOS 原生工作台？<br/>
+  <a href="#极简上手"><strong>三步编译并启动第一个隔离账号 ↑</strong></a> · <a href="https://github.com/GravityPoet/notrace-browser/releases/latest"><strong>查看 v0.1.2 源码发布</strong></a>
+</p>

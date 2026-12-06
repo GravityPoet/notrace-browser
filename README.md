@@ -1,287 +1,256 @@
-# NoTrace Browser
+<h2 align="center">🌐 <a href="./README.zh-CN.md">中文用户：点击查看简体中文版 README</a></h2>
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+<div align="center">
+  <img src="packaging/icon-cloak-picker.png" width="88" height="88" alt="NoTrace Browser application icon" />
+  <h1>NoTrace Browser</h1>
+  <p><strong>Native macOS multi-account browser workbench built with Rust &amp; Tauri — isolated fingerprints, embedded authenticated SOCKS5/HTTP proxy relay, Worker-synced timezones, and AES-256-GCM backups, without $50–$300/month Electron bloat.</strong></p>
 
-NoTrace Browser is a source-available, macOS-focused orchestration and multi-account management client for a separately installed **CloakBrowser C++-patched Chromium engine**. This repository provides the native picker, CLI, profile isolation, proxy relay, companion extension, and packaging scripts; it does not contain or redistribute the CloakBrowser binary.
+  <p>
+    <a href="https://github.com/GravityPoet/notrace-browser/releases/latest"><img src="https://img.shields.io/github/v/release/GravityPoet/notrace-browser?style=flat-square&color=2563eb" alt="Latest Release" /></a>
+    <a href="#quick-start"><img src="https://img.shields.io/badge/platform-macOS%2012%2B-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Source--Available-334155?style=flat-square" alt="Source-Available License" /></a>
+  </p>
 
-> [!IMPORTANT]
-> **The client, wrapper, and browser engine have separate distribution terms.** Obtain CloakBrowser through its [official repository](https://github.com/CloakHQ/CloakBrowser), [releases](https://github.com/CloakHQ/CloakBrowser/releases), or [website](https://cloakbrowser.dev/). Upstream currently publishes MIT-licensed wrappers; a validated free GitHub key can resolve the latest keyed binary with a one-session limit, while the keyless route remains on an older build. That does not make the binary open source. NoTrace is source-available and [all rights reserved](LICENSE); the exact separation and release gates are defined in the [license and release contract](docs/RELEASE-CONTRACT.md).
-
----
-
-## 💡 Why NoTrace Browser?
-
-Modern web applications, AI platforms, and online services employ aggressive bot-detection and anti-fraud systems (like Cloudflare Turnstile, FingerprintJS, and CreepJS) to track user hardware fingerprints and IP-to-timezone consistency.
-
-When you use ordinary browser profiles (e.g., Chrome Profiles) or native webviews (Tauri/WKWebView) to manage multiple accounts, they **share the same device fingerprint, process host, and timezone metadata**. This makes your accounts linkable, triggering frequent CAPTCHAs, restriction screens, or permanent bans.
-
-NoTrace Browser reduces accidental cross-account reuse by giving each account a **stable seed, isolated profile directory, and optional dedicated network exit** inside a native desktop app experience.
+  <p>
+    <a href="#quick-start"><strong>Quick Start on macOS</strong></a> ·
+    <a href="https://github.com/GravityPoet/notrace-browser/releases/latest">Latest Source Release</a> ·
+    <a href="#trust-licensing-and-commercial-inquiries">Commercial Licensing</a>
+  </p>
+</div>
 
 ```mermaid
-graph TD
-    A[Cloak Picker App / CLI] -->|Launches with Seed & Proxy| B(NoTrace Account Profile)
-    B -->|C++ Fingerprint Patches| C[Spoofed Canvas, WebGL, Audio & Client Hints]
-    B -->|Proxy Relay Launcher| D[Authenticated SOCKS5 Exit]
-    B -->|TZ env + engine timezone flag| E[Intl Timezone matched in page and Worker]
-    B -->|TCC-ready Signed Engine| F[Microphone Voice / Bluetooth Passkeys]
-    D -->|Target Network| G[Websites / AI / Web3 / Socials / eCommerce]
+flowchart LR
+    A["Cloak Picker / cloak CLI"] --> B["Pinned Seed + Isolated Profile"]
+    B --> C["Embedded Rust Proxy Relay<br/>(SOCKS5 auth / HTTP / HTTPS)"]
+    B --> D["Dual-Source GeoIP Consensus<br/>(Main Page + Web Worker TZ)"]
+    C --> E["Native macOS Signed Runtime<br/>(Chromix 152 or CloakBrowser)"]
+    D --> E
+    E --> F["AI · Web3 · Social · eCommerce"]
 ```
 
-### ⚡ NoTrace Browser vs. Competitors
+---
 
-| Feature | NoTrace Browser | Ordinary Chrome Profiles | Paid Antidetect Browsers |
+## Why NoTrace Browser?
+
+Standard Chrome profiles and Tauri/WKWebView wrappers share your real hardware fingerprint, GPU renderer, and host OS timezone across every session — linking accounts together and triggering verification walls or restrictions. Commercial antidetect browsers solve part of that problem, then lock you into **$50–$300+/month subscriptions**, sluggish Electron shells, and closed-source cloud sync you cannot audit.
+
+**NoTrace Browser puts the entire multi-account control plane locally on your Mac in Rust and Tauri.** Every account owns an immutable profile identity, a pinned fingerprint seed, a dedicated authenticated proxy relay, and encrypted local backups — with full source visibility so you can inspect every line before trusting it with critical accounts.
+
+| Dimension | NoTrace Browser | Standard Chrome Profiles | Paid Antidetect SaaS |
 | :--- | :--- | :--- | :--- |
-| **Data & Cookie Isolation** | **Yes** (Isolated folder paths) | **Yes** (Cookie Isolation) | **Yes** (Profile Sandbox) |
-| **C++ Fingerprint Spoofer** | **Yes** (Randomized WebGL/Canvas/Audio) | **No** (Leaks host fingerprint) | **Yes** (But heavily subscription-based) |
-| **Web Worker Timezone** | **Yes** (Forced system-level TZ sync) | **No** (Leaks host OS timezone) | **Varies** (Often bypasses Workers) |
-| **SOCKS5 Proxy w/ Auth** | **Yes** (Built-in proxy relay launcher) | **No** (Needs third-party plugins) | **Yes** |
-| **Native OS Integration** | **Yes** (PWA shims + TCC/sandbox patches) | **No** (Standard browser windows) | **No** (Bulky Electron interfaces) |
-| **Cost** | **NoTrace source available; CloakBrowser engine is separately Free/Pro** | **Free** (But unsafe for multi-accs) | **Paid** ($50–$300+/month) |
+| **Desktop Architecture** | **Native macOS Rust + Tauri** | Standard browser windows | Heavy Electron shells |
+| **Profile & Fingerprint Isolation** | **Engine-native seed + versioned identity contract** | Cookies only (shared hardware fingerprint) | Yes (opaque implementation) |
+| **Web Worker Timezone Sync** | **Main window + Web Workers (`--fingerprint-timezone` + `TZ`)** | Leaks host OS timezone | Inconsistent across Workers |
+| **Authenticated SOCKS5 / HTTP** | **Built-in Tokio + Rustls relay with auto-teardown** | Needs fragile browser extensions | Yes |
+| **Encrypted Local Backups** | **Streamed AES-256-GCM `.ntrace` archives** | Manual folder copy | Usually tied to vendor cloud |
+| **Transparency & Cost** | **Source-available; choose BSD-3-Clause Chromix 152 or CloakBrowser** | Free, high cross-account link risk | **$50–$300+/month** |
+
+> **When NOT to use NoTrace Browser:** Skip this project if you need a Windows/Linux GUI, want a one-click cloud-hosted SaaS without building from source on macOS, or expect a magic "zero-CAPTCHA forever" guarantee (detection logic changes continuously per site, engine, and proxy).
 
 ---
 
-## 🛡️ Deep Stealth & Anti-Fingerprinting Mechanisms
+## Three Capabilities That Change Daily Operations
 
-NoTrace Browser combines CloakBrowser's source-level engine patches with a companion extension and per-account launch configuration. These mechanisms are intended to reduce cross-account correlation; results still depend on the exact engine version, proxy quality, network path, and target site's changing detection logic.
+### 1. Engine-Native Isolation Without Seat Lock-In
+- **What you get:** Run multiple real macOS browser sessions simultaneously with per-account pinned seeds, coherent hardware templates (never contradictory CPU/GPU/UA sliders), and atomic engine rollback — without forcing a proprietary vendor seat limit.
+- **How it works:** Pair NoTrace with either the independent BSD-3-Clause **[Chromix 152.0.7977.82](https://github.com/xiaozhou26/Chromix/releases/tag/v152.0.7977.82)** ARM64 runtime (no vendor seat check) or a separately obtained **CloakBrowser** binary (`145`–`156` tracked via [`packaging/cloakbrowser-compatibility.json`](packaging/cloakbrowser-compatibility.json)).
+- **Boundary:** Normal launches are native-first (no invasive page-level `Function.prototype.toString` hooks by default). Different engines yield different fingerprints for the same seed; results always depend on engine version, proxy quality, and target site rules.
 
-Normal launches are **native-first**: they use CloakBrowser's engine patches and a stable seed without injecting Navigator/Canvas/Audio hooks into every page or replacing page `Function.prototype.toString`. The legacy page spoof is opt-in via `CLOAK_COMPANION_PAGE_SPOOF=1` and is not recommended for strict bot-detection targets.
+### 2. Built-In Rust Proxy Relay & Dual-Source Exit Verification
+- **What you get:** Paste an authenticated `socks5://user:pass@host:port`, `http://`, or `https://` proxy directly onto an account — no third-party extensions, no orphaned background sockets, and no silent timezone mismatches.
+- **How it works:** `cloak-core` embeds a multi-threaded **Tokio + Rustls** relay that binds an ephemeral local port, validates readiness via handshake, and tears down automatically when the browser exits. On launch (and via **Check Exit**), NoTrace queries `ipwho.is`, `ipinfo.io`, and `geojs.io` through the active route in parallel (4 s timeout, no stale disk cache) and requires **2-of-3 consensus** on public IP, country, ASN, and IANA timezone before syncing main-page and Web Worker timezones.
+- **Boundary:** Single-source or conflicting GeoIP responses never silently apply automatic settings. Already-running browser windows must be relaunched to adopt a changed exit timezone.
 
-### 1. WebGL & GPU Masking
-The legacy macOS 145 engine receives the explicit, seed-stable Apple Metal renderer compatibility flags it requires. The fixed macOS `148.0.7778.215.3` line and CloakBrowser 150+ keep the engine's native GPU identity authoritative; NoTrace deliberately does not stack an external renderer override on top of those source-level patches.
-
-### 2. Physical WebRTC Isolation
-Utilizing CloakBrowser's `--fingerprint-webrtc-ip`, NoTrace asks supported engine builds to present the configured proxy exit IP in WebRTC candidates. Verify the result after every engine or proxy change because browser, network, and proxy behavior can still affect leakage tests.
-
-### 3. UA & Client Hints Consistency
-Modifying the User Agent alone creates a version-consistency discrepancy. NoTrace retains its explicit UA/brand/platform compatibility flags for macOS 145 and earlier 148 revisions. The fixed `148.0.7778.215.3` distribution and CloakBrowser 150+ use the native engine identity, matching the official guidance for those builds. When companion header rules are explicitly enabled, they emit only the low-entropy hints Chrome sends proactively and never force high-entropy hints onto every request. The macOS 145 engine still reports an empty `bitness`, which the live audit records as an upstream limitation.
-
-Each profile also owns a versioned identity contract: an immutable `profile_id`, permanent environment number, `hardware_profile_id`, pinned GPU bucket, render-identity version, actual kernel version, and actual engine build. The picker exposes only two coherent modes: engine-native identity on supported builds, or the stable multi-account compatibility template on legacy builds. It does not expose independent CPU/GPU/screen/UA sliders that can create impossible combinations.
-
-### 4. Optional Legacy Canvas & Audio Noise
-The page hooks below run only with `CLOAK_COMPANION_PAGE_SPOOF=1`; native seed isolation is the default.
-
-- **Canvas Noise**: Instead of constantly distorting Canvas which breaks normal rendering, NoTrace intercepts `toDataURL` and `toBlob`. It injects stable, seed-based noise into 8 pixels, extracts the data, and **instantly restores the original pixels**. This produces account-specific, seed-stable output without intentionally changing the visible canvas.
-- **Audio Noise**: Intercepts `OfflineAudioContext.startRendering` to inject a stable $10^{-7}$ level delta noise across channels in the returned `AudioBuffer` samples, generating unique audio fingerprints.
-
-### 5. Worker-Thread Timezone Sync
-Normal extensions cannot inject scripts into Web Workers, allowing fingerprinters to detect timezone mismatches inside Worker threads. NoTrace applies the `--fingerprint-timezone` flag and the `TZ` environment variable at launch so supported builds can align both the main window and Web Workers.
-
-### 6. Legacy Page-Hook Masking (Opt-In Only)
-- Wraps overridden properties inside clean Proxies and patches `Function.prototype.toString` so every hooked native still reports `[native code]`.
-- The companion adds **nothing** to `window`. The mask's state lives in a closure that callers reach through the patched `toString` itself, so no page global can name the product, link the accounts sharing it, or switch the mask off.
+### 3. Production macOS Ergonomics: AES-256-GCM Backups, Stable TCC & Codex OAuth Broker
+- **What you get:** Migrate or recover hundreds of accounts safely in one encrypted file, keep macOS microphone/camera/Bluetooth Passkey approvals stable across updates, and automate ChatGPT/Codex OAuth renewals without token race conditions.
+- **How it works:**
+  - **Encrypted `.ntrace` Backups:** Streams 1 MiB authenticated **AES-256-GCM** frames (`scrypt` key derivation, passphrase never written to disk) with SHA-256 manifests, conflict preview, and atomic rollback-safe restore.
+  - **macOS TCC & Durable Icon:** Signs your marked local `-notrace` runtime with a persistent identity so privacy prompts don't re-trigger on every account, and locks a Finder-level green icon that survives Chromium shim rebuilds.
+  - **Codex OAuth Keepalive & Headless Broker:** Tracks refresh authority (`notrace`, `codex`, `cpa`, `cockpit`, `broker`) so rotating `refresh_token` grants never collide; supports explicit account switching, official reset-credit redemption, and one-click access-only Cockpit/CPA handoff ([`docs/NOTRACE-BROKER.md`](docs/NOTRACE-BROKER.md)).
+- **Boundary:** Passphrases cannot be recovered if lost. macOS still requires you to approve the very first Bluetooth permission dialog once.
 
 ---
 
-## ⚙️ Embedded SOCKS5 & HTTP Proxy Relay
+## Quick Start
 
-Chromium lacks native support for authenticated SOCKS5 proxies (`socks5://user:pass@host:port`). 
+**Prerequisites:** `macOS 12+` (Apple Silicon recommended for the independent Chromix runtime) · `Xcode Command Line Tools` · `Rust (stable)` · `Node.js 20+` & `npm`. No private signing certificate is required (the installer automatically falls back to ad-hoc signing when no local certificate is present).
 
-NoTrace Browser integrates an **embedded multi-threaded Proxy Relay daemon** written in Rust (using Tokio & Rustls) directly inside the CLI. 
-- **Automated Lifecycle**: When an account with an authenticated proxy is launched, the CLI automatically boots the relay in the background on a randomized local port, validates ready-state with a local Socks5 handshake, and directs the browser to it.
-- **Zero Resource Leaks**: The supervisor checks process bounds and automatically tears down the relay when the browser quits, preventing port collisions and socket leaks.
-- **Protocols Supported**: SOCKS5 (no auth / user-pass auth), HTTP, and HTTPS (TLS tunneling via Rustls).
-
----
-
-## 🛠️ The `cloak` CLI Workspace Toolkit
-
-Every account workspace in NoTrace Browser can be fully automated using the compiled `cloak` CLI tool.
-
-| Subcommand | Syntax | Description |
-| :--- | :--- | :--- |
-| **List Accounts** | `cloak account list [--json]` | Lists all active account workspaces with seed and proxy status. |
-| **List Trashed** | `cloak account list-trashed [--json]` | Lists soft-deleted accounts currently in the trash. |
-| **Create Account** | `cloak account create <name> [--json]` | Creates a new isolated profile with a pinned random seed. |
-| **Rename Account** | `cloak account rename <old> <new>` | Renames an account while retaining its stable fingerprint seed. |
-| **Delete Account** | `cloak account delete <name>` | Safely moves an account workspace to the trash. |
-| **Purge Account** | `cloak account purge <name>` | Permanently deletes account folder data from disk. |
-| **Restore Account**| `cloak account restore <name>` | Restores a soft-deleted account back to active status. |
-| **Set Proxy** | `cloak account set-proxy <name> [url] [--clear]`| Binds an upstream proxy (SOCKS5/HTTP/HTTPS) to the account. |
-| **Set Region** | `cloak account set-region <name> [code] [--clear]`| Sets geographical region constraint labels. |
-| **Set Group** | `cloak account set-group <name> [group] [--clear]`| Assigns the workspace to an organizational group. |
-| **Set Mark** | `cloak account set-mark <name> [note] [--clear]`| Adds a red reminder dot with an optional 24-character note; use `--clear` to remove it. |
-| **Toggle Locale** | `cloak account toggle-locale <name>` | Toggles IP-matched Accept-Language / lang header synchronization. |
-| **Show Detail** | `cloak account show <name> [--json]` | Prints all metadata configuration of the account workspace. |
-| **Launch Account** | `cloak launch <name> [--dry-run] [--skip-geo]`| Launches the engine instance. Trashed accounts launch without being restored; use `--dry-run` to output flags. |
-
-The compatibility launcher also accepts an optional HTTPS destination:
-`./packaging/launch-account.sh <name> [https-url]`. Omitting the URL keeps the
-existing `https://chatgpt.com/` default. Arguments are passed directly to
-Chromium without shell interpolation.
-| **Self Check** | `cloak self-check [--json]` | Verifies local engine integrity and unpacked extensions path. |
-
-### ChatGPT / Codex OAuth keepalive
-
-The Picker can connect an account to the official Codex OAuth flow. NoTrace refreshes only grants it initiated and stores, checks daily, and rotates inside a 36-hour access-token lead window. Browser cookies are never treated as OAuth credentials. Active and trashed accounts remain eligible; permanent purge removes the account's private OAuth directory.
-
-The same email may have independent grants in official Codex, CPA, and Cockpit. Each grant records one refresh authority. Marking an external authority disables NoTrace's scheduled and manual rotation so a rotating `refresh_token` is not used concurrently:
-
+### Step 1: Clone & Install Cloak Picker + `cloak` CLI
 ```bash
-cloak auth status <account>
-cloak auth authority <account> cockpit
-cloak auth authority <account> notrace   # only after the external app stops refreshing
-cloak auth refresh-all                  # due-window checks; no unconditional rotation
-```
-
-The local environment name and the OAuth identity are separate. Renaming an
-environment such as “雨欣” changes its display name while preserving its
-immutable profile binding and current grant. An authorized environment always
-shows **切换授权账号**, so the user does not need to trigger a failed OAuth
-attempt first. The confirmed flow archives the local and Broker grants plus
-access-only CPA projections, keeps the browser profile, proxy, notes and local
-name, then opens a fresh OAuth login. If normal reauthorization discovers a
-different OAuth account, Picker guides the user into the same explicit switch
-confirmation instead of silently replacing the old grant. CPA files that still
-contain a `refresh_token` belong to an external refresh authority and are left
-in place for explicit handling. An email change with the same provider
-`account_id` is treated as the same authorization identity. After an explicit
-switch, a label matching the old email follows the confirmed new email unless
-it is already in use. Custom names and the browser directory stay unchanged.
-With the updated Broker, **暂停 CPA 同步** removes its access-only CPA entry; only an explicit
-**同步到 CPA** recreates it and resumes automatic projection.
-
-After installing Picker, `packaging/install-auth-refresh.sh` installs a macOS LaunchAgent that runs the bundled `cloak` at login and every 24 hours. It performs a real refresh only for due NoTrace-owned grants; `packaging/uninstall-auth-refresh.sh` removes the job. NoTrace does not edit Cockpit's SQLite, Keychain, or sidecar credentials, and does not claim that CPA/Cockpit imported a refreshed token without a verified handoff.
-
-## 🔐 Encrypted Workspace Backup & Recovery
-
-Choose **Workspace Backup (工作区备份)** in the Picker toolbar to export or restore one `.ntrace` archive. A backup contains all active and trashed account directories plus Picker group/account ordering, collapsed and hidden groups, sidebar width, and custom mark presets. It deliberately excludes the separately installed browser engine and rebuildable browser caches, relay, and companion runtime files.
-
-- Data is streamed through independently authenticated 1 MiB AES-256-GCM frames. The key is derived with scrypt (`N=32768`, `r=8`, `p=1`); the passphrase must contain 12–1024 characters and is never written to disk.
-- The encrypted manifest records every portable path, file size, SHA-256 digest, permanent profile identity, and environment number. Import fully authenticates and hashes the archive before showing its conflict preview.
-- Unsafe paths, symlinks, duplicate identities, undeclared bytes, truncation, trailing data, and oversized archives are rejected. Current limits are 2,000 accounts, 500,000 entries, 64 GiB per file, and 1 TiB total payload.
-- Name conflicts receive editable rename suggestions. Environment-number conflicts are remapped, while a duplicate immutable `profile_id` is blocked instead of cloning one identity twice.
-- Restore decrypts into an isolated same-volume staging directory, then commits with atomic renames. A failed multi-profile commit rolls back already moved profiles; existing local profiles are never overwritten.
-- Long scans, verification, and encryption/decryption passes can be cancelled from the dialog. Cancellation is checked between bounded chunks and removes temporary output; once the short atomic commit begins, it is allowed to finish instead of being killed mid-rename.
-
-Every profile carries `.cloak-profile.json` plus two private backup replicas. A damaged primary or backup replica is repaired automatically from a valid copy. The permanent environment number follows the profile through rename and appears in the inspector without adding a distracting Dock badge.
-
----
-
-## 🍎 macOS Native UX & TCC Permissions (macOS Specific)
-
-### Independent fingerprint runtime (2026-10-05)
-
-This machine can select the BSD-3-Clause [Chromix 152.0.7977.82 runtime](https://github.com/xiaozhou26/Chromix/releases/tag/v152.0.7977.82) instead of the licensed CloakBrowser binary. It does not query the vendor seat service, forward its license, or disable Chromium's sandbox. The old runtime and key remain untouched. The archive, source revision, installed main executable and Framework are pinned and validated separately from the official wrapper contract.
-
-Run `packaging/install-independent-engine.sh`, install the current Picker, then run `packaging/switch-independent-engine.sh activate` with browsers and Picker closed. Activation clones and checksum-compares the complete Accounts tree before switching `current`. To downgrade, use `packaging/switch-independent-engine.sh restore <snapshot-directory>`: it restores the old runtime/profile snapshot and preserves post-switch data separately. Pointer-only downgrade does not restore profile compatibility.
-
-The integration retains account seeds and storage, native Canvas separation, stable Apple GPU templates, timezone/Worker consistency and real-version UA-CH. Different engines produce different fingerprints even with the same seed. Chromix must keep its native UA and use the `Google Chrome` brand token; a raw `--user-agent` override clears its high-entropy hints. WebRTC blocks non-proxied UDP rather than pretending to implement the vendor's exit-IP rewriting. Audio remains native, as in the tested local 151 baseline; UDP-dependent calls require site TCP/TURN support. No universal anti-detection guarantee is made.
-
-The CloakBrowser updater retains this independent selection instead of silently replacing it. A newer Chromix asset requires fresh runtime validation: the macOS 154 asset did not honor fingerprint flags in local testing. `node selftest/run-independent-multisession.mjs` verifies three real LaunchServices sessions, seeded Canvas differences, storage isolation and restart stability.
-
-NoTrace Browser is built specifically to feel like a premium application on macOS:
-
-- **Durable Green Icon**: Chromium shims overwrite `app.icns` on updates, stripping custom PWA icons. NoTrace applies a Finder-level custom icon (`kHasCustomIcon` + bundle-root `Icon\r` resource) via `NSWorkspace setIcon:forFile:`. This custom icon is preferred by LaunchServices and **survives browser engine rebuilds**.
-- **Stable TCC Permission Identity**: The updater never rewrites the wrapper-managed `chromium-<version>[-pro]` source directory. For this machine's own runtime, it copies that bundle to a clearly marked `chromium-<version>[-pro]-notrace` directory, injects the microphone, camera, and Bluetooth usage descriptions, and signs the copy with the persistent local identity. Newly downloaded official archives are checksum/manifest verified by the pinned wrapper; an existing cache hit is only structurally signature-checked and is not mislabeled as freshly verified. The source cache remains independently available, and NoTrace does not package or redistribute the local runtime. Every account launch still goes through LaunchServices.
-
----
-
-## 📁 Runtime Paths & Directory Map
-
-* **Daily PWA App Bundle**: `~/Applications/Chromium Apps.localized/NoTrace Browser.app`
-* **Wrapper-managed CloakBrowser Source Cache**: `~/.cloakbrowser/chromium-<version>[-pro]/Chromium.app/Contents/MacOS/Chromium`
-* **Local TCC-ready Runtime**: `~/.cloakbrowser/chromium-<version>[-pro]-notrace/Chromium.app/Contents/MacOS/Chromium`
-* **Default Profile Path**: `~/Library/Application Support/NoTrace Browser/Profiles/main`
-* **Multi-Account Profile Sandbox**: `~/Library/Application Support/NoTrace Browser/Accounts/<name>`
-
----
-
-## 🚀 Setup & Installation
-
-### Prerequisite: Obtain the CloakBrowser Engine Separately
-Follow the current [official installation instructions](https://github.com/CloakHQ/CloakBrowser#install) and complete an initial download or launch so a Chromium bundle exists under `~/.cloakbrowser/chromium-*` (the optional `~/.cloakbrowser/current` symlink is also supported). Choose the upstream keyless, free-key, or paid tier under its current terms. NoTrace never creates or embeds a license key; its updater delegates later downloads and license validation to the pinned official wrapper.
-
-### Step 1: Clone the Repository & Build Picker
-Build prerequisites are macOS 12 or later, Xcode Command Line Tools, a stable Rust toolchain, and Node.js 20 or later with npm. The installer automatically runs `npm ci` when frontend dependencies are missing or do not match `package.json`.
-
-If you want to use the native graphical multi-account picker (Tauri-based):
-```bash
-# Build the day-mode Tauri picker and install to /Applications/Cloak Picker.app
+git clone https://github.com/GravityPoet/notrace-browser.git
+cd notrace-browser
 ./packaging/install-cloak-picker-app.sh
 ```
+This builds the Tauri desktop workbench and bundled `cloak` CLI, then installs `/Applications/Cloak Picker.app`.
 
-### Step 2: Patch TCC Permissions on the Marked Local Runtime
-The updater performs this automatically on its `-notrace` copy. The command can also repair that marked local runtime idempotently, or patch a separately supplied custom Chromium outside the official cache:
+### Step 2: Install & Activate a Browser Engine
+**Option A — Independent BSD-3-Clause Chromix 152 (Apple Silicon, multi-session, no vendor seat service):**
 ```bash
-./packaging/patch-chromium.sh
+./packaging/install-independent-engine.sh
+./packaging/rollback-chromium.sh 152.0.7977.82-notrace
 ```
-*Note: CloakHQ's current binary license text prohibits modifying every official binary version and contains no personal-use exception. The patcher therefore refuses unsuffixed wrapper-cache `chromium-<version>[-pro]` directories. The local `-notrace` derivative is an explicit machine-local choice and is never included in this repository or redistributed; users remain responsible for the upstream binary terms.*
+*(Migrating an existing CloakBrowser setup with accounts? Close browsers and Picker, then run `./packaging/switch-independent-engine.sh activate` instead so your entire `Accounts` tree is snapshotted first.)*
 
-### Step 3: Install the Signed Update Staging Chain
-The updater pins the official JavaScript wrapper at `0.7.3`. That wrapper performs license routing and verifies newly downloaded official archives with SHA256 plus an Ed25519-signed manifest. NoTrace leaves the wrapper source cache unchanged, creates and locally signs the `-notrace` copy, then runs its local/live gates and atomically switches `current` only after approval. The wrapper/engine/TCC/signing/rollback matrix lives in [`packaging/cloakbrowser-compatibility.json`](packaging/cloakbrowser-compatibility.json); an unknown or unapproved macOS engine stops before staging.
+**Option B — Separately Obtained CloakBrowser Engine:**
+Follow the [official CloakBrowser install guide](https://github.com/CloakHQ/CloakBrowser#install) so a bundle exists under `~/.cloakbrowser/chromium-*`, then stage and verify your local `-notrace` runtime with `./packaging/update-chromium.sh` (or list/select installed builds via `./packaging/rollback-chromium.sh --list`).
 
+### Step 3: Verify & Launch Your First Isolated Account
 ```bash
-# Read-only decision
-DRY_RUN=1 ./packaging/update-chromium.sh
-# Install or refresh the daily staging timer
-./packaging/install-updater.sh
-# With all Cloak windows closed: run headed gates and promote an eligible candidate
-CLOAK_UPDATE_LIVE_GATE=1 ./packaging/update-chromium.sh
-# List or atomically select any retained build (including -pro and -notrace targets)
-./packaging/rollback-chromium.sh --list
+"/Applications/Cloak Picker.app/Contents/MacOS/cloak" self-check
+"/Applications/Cloak Picker.app/Contents/MacOS/cloak" account create demo-01
+"/Applications/Cloak Picker.app/Contents/MacOS/cloak" launch demo-01
 ```
 
-The exact macOS build `150.0.7871.114.3` is denylisted because upstream confirmed its `browserTampering` regression. It may be downloaded by other tools, but NoTrace will not promote it; a later fixed macOS build must pass both gates.
-
-### Step 4: Apply the Native Green Icon
-Chromium PWAs default to a low-res green badge on a white tile. Set the beautiful, full-bleed macOS green icon:
-```bash
-./packaging/set-pwa-icon.sh
+Expected output:
+```text
+account : demo-01
+seed    : 847291034
+status  : active
+group   : -
+mark    : -
+profile : /Users/<you>/Library/Application Support/NoTrace Browser/Accounts/demo-01
+region  : -
+locale  : off
+proxy   : direct
+launched: demo-01 (pid 48210)
+engine  : Chromium 152.0.7977.82
+timing  : preflight 312 ms + launch 184 ms
+proxy   : direct
+exit ip : <your-exit-ip>
 ```
 
-### Step 5: Install the Timezone Companion
-1. Open `chrome://extensions` in your browser.
-2. Toggle **Developer mode** (top-right).
-3. Click **Load unpacked** and select `extension/cloak-companion/` from this repo.
-4. Click the extension toolbar icon and enable **自动匹配当前 IP** (Auto-match IP Timezone).
+Or launch the graphical desktop app directly:
+```bash
+open -a "Cloak Picker"
+```
+
+> **Troubleshooting:** If launch stops with a runtime provenance error, run `"/Applications/Cloak Picker.app/Contents/MacOS/cloak" self-check --json` to inspect `current` and `current.sha256`, then re-run `./packaging/rollback-chromium.sh --list`.
 
 ---
 
-## 🔍 Audit & Verification Status
+## Who Needs NoTrace Browser
 
-This repository provides local contract checks and a headed live-audit script. Live detection outcomes are point-in-time observations, not permanent guarantees: rerun them for your exact CloakBrowser version, proxy, and network path after every relevant change.
+- **AI & Codex Power Users:** Manage multiple ChatGPT / Codex accounts with clean environment separation, explicit OAuth account switching, scheduled renewal, and zero `refresh_token` collisions with CPA or Cockpit.
+- **Multi-Account Operators (Web3, eCommerce, Social & Growth):** Replace $50–$300/month bloated Electron antidetect subscriptions with a fast, local-first macOS workbench and per-account authenticated SOCKS5/HTTP relays.
+- **Security-Conscious Teams & Indie Builders:** Audit the Rust/Tauri source yourself, automate profile lifecycles with `cloak ... --json`, and move complete workspaces across Macs in encrypted `.ntrace` archives.
 
-### Running Live Audits
-To inspect your current fingerprint stealth under headed mode:
+---
+
+## Trust, Licensing, and Commercial Inquiries
+
+- **Source-Available, All Rights Reserved:** The NoTrace Browser source code and original assets in this repository are published for inspection under [All Rights Reserved](LICENSE). Copying, modifying, redistributing, sublicensing, or selling NoTrace Browser requires prior written permission from the copyright holder.
+- **Strict Third-Party Engine Separation:** NoTrace Browser **never bundles, uploads, or redistributes** the CloakBrowser Chromium binary. Upstream wrapper (`MIT`) and CloakBrowser binary terms remain governed exclusively by [CloakHQ](https://github.com/CloakHQ/CloakBrowser/blob/main/BINARY-LICENSE.md). The independent Chromix 152 runtime retains its upstream BSD-3-Clause notices. See [`docs/RELEASE-CONTRACT.md`](docs/RELEASE-CONTRACT.md) for the exact release gates.
+- **Commercial Licensing, Team Deployment & Custom Builds:** Need a commercial license, team distribution rights, custom signed macOS builds, or integration support for your organization? Open a licensing inquiry in [GitHub Issues](https://github.com/GravityPoet/notrace-browser/issues/new?title=Commercial+Licensing+Inquiry) or reach out via [`@GravityPoet`](https://github.com/GravityPoet).
+
+---
+
+## Deep Technical Reference
+
+<details>
+<summary><strong>1. Complete <code>cloak</code> CLI Command Reference</strong></summary>
+
+Every workspace and OAuth flow can be scripted via `/Applications/Cloak Picker.app/Contents/MacOS/cloak` (or `cargo run -p cloak-cli -- ...`).
+
+| Command | Syntax | Description |
+| :--- | :--- | :--- |
+| **List Accounts** | `cloak account list [--json]` | List active accounts with seed, group, mark, region, locale, and proxy status. |
+| **List Trashed** | `cloak account list-trashed [--json]` | List soft-deleted accounts in the trash. |
+| **Create Account** | `cloak account create <name> [--json]` | Create an isolated profile directory with a pinned random seed. |
+| **Rename Account** | `cloak account rename <old> <new> [--json]` | Rename an account while keeping its immutable `profile_id` and seed. |
+| **Soft Delete** | `cloak account delete <name>` | Move an account to the trash (can still be launched temporarily without restoring). |
+| **Permanent Purge** | `cloak account purge <name>` | Permanently remove the profile folder and its private OAuth directory from disk. |
+| **Restore Account** | `cloak account restore <name> [--json]` | Restore a trashed account back to active status. |
+| **Set Proxy** | `cloak account set-proxy <name> [url] [--clear] [--json]` | Bind or clear a `SOCKS5`, `HTTP`, or `HTTPS` upstream proxy. |
+| **Set Region** | `cloak account set-region <name> [code] [--clear] [--json]` | Set an expected region label for exit verification comparison. |
+| **Set Group** | `cloak account set-group <name> [group] [--clear] [--json]` | Assign the account to a Picker organizational group. |
+| **Set Mark** | `cloak account set-mark <name> [note] [--color COLOR] [--clear] [--json]` | Attach a colored reminder marker and optional 24-character note. |
+| **Toggle Locale** | `cloak account toggle-locale <name> [--json]` | Toggle exit-IP-matched `Accept-Language` synchronization. |
+| **Show Details** | `cloak account show <name> [--json]` | Print full workspace metadata. |
+| **Launch Account** | `cloak launch <name> [--dry-run] [--skip-geo] [--json]` | Launch the browser instance (`--dry-run` prints resolved launch flags without starting). |
+| **OAuth Status** | `cloak auth status <name>` | Inspect OAuth grant state and current refresh authority. |
+| **OAuth Login / Refresh** | `cloak auth login <name>` / `cloak auth refresh <name>` | Run official Codex OAuth login or refresh a due NoTrace-owned grant. |
+| **Set Refresh Authority** | `cloak auth authority <name> <notrace\|codex\|cpa\|cockpit\|broker>` | Mark which client owns token rotation to prevent `refresh_token` collisions. |
+| **Push to Broker** | `cloak auth broker-push <name> --endpoint <url>` | Push a local grant to `notrace-broker` (requires `NOTRACE_BROKER_ADMIN_KEY`). |
+| **Refresh Due Grants** | `cloak auth refresh-all` | Check all active & trashed accounts and rotate only due NoTrace-owned grants. |
+| **Self Check** | `cloak self-check [--json]` | Verify active runtime provenance (`current.sha256`), signature, and extension paths. |
+
+Compatibility launcher with optional target URL (defaults to `https://chatgpt.com/`, passed directly to Chromium without shell interpolation):
 ```bash
-node selftest/run-live-challenge-audit.mjs --headed --site browserscan --site fingerprintjs
+./packaging/launch-account.sh <name> [https-url]
 ```
 
-Use the audit's proxy option so GeoIP, timezone, locale, and WebRTC are generated through the same route:
+</details>
+
+<details>
+<summary><strong>2. Fingerprint Mechanics, Engine Updates & Live Verification Pipeline</strong></summary>
+
+### Identity & Stealth Architecture
+- **Versioned Identity Contract:** Each profile persists `.cloak-profile.json` plus two private backup replicas (auto-repaired if damaged), binding an immutable `profile_id`, permanent environment number, `hardware_profile_id`, pinned GPU bucket, render-identity version, kernel version, and engine build.
+- **Native-First Policy:** Modern CloakBrowser (`148.0.7778.215.3`, `151`–`156`) and Chromix `152` rely on native engine GPU/UA-CH identity rather than stacking external renderer or raw `--user-agent` overrides. Legacy page-level Canvas/Audio hooks exist strictly as opt-in (`CLOAK_COMPANION_PAGE_SPOOF=1`) and are off by default.
+- **WebRTC Handling:** CloakBrowser builds receive `--fingerprint-webrtc-ip` to present the configured exit IP; the independent Chromix 152 runtime enforces `disable_non_proxied_udp` to prevent non-proxied UDP leaks (UDP-only calls require site TCP/TURN support).
+- **Signed Update Staging & Rollback:** The CloakBrowser updater pins the official MIT wrapper (`0.7.3`, SHA256 + Ed25519 manifest checks), keeps the wrapper source cache untouched, creates a locally signed `-notrace` copy, blocks known regressed builds (e.g. macOS `150.0.7871.114.3`), and promotes `current` atomically only after passing local and headed gates. If an independent Chromix runtime is active, the updater verifies and preserves it without replacing it.
+
 ```bash
-node selftest/run-live-challenge-audit.mjs --headed --proxy-server http://127.0.0.1:7897 --site browserscan --site creepjs
+# Check update eligibility (read-only)
+DRY_RUN=1 ./packaging/update-chromium.sh
+
+# Install daily staging check or promote with headed gate (all Cloak windows closed)
+./packaging/install-updater.sh
+CLOAK_UPDATE_LIVE_GATE=1 ./packaging/update-chromium.sh
+
+# List or atomically switch retained builds
+./packaging/rollback-chromium.sh --list
+./packaging/rollback-chromium.sh <version>
 ```
 
-Normal account launches keep the GeoIP, proxy, and privacy gates but do not run the two-profile headless browser self-test. Run checks explicitly from Cloak Picker (`检查出口` / `挑战兼容`), or opt in for CLI and legacy-script launches with `CLOAK_PREFLIGHT=async` or `CLOAK_PREFLIGHT=strict`.
+### Verification & Headed Live Audits
+Detection scores are point-in-time observations; re-run audits after any engine or proxy change:
 
-Both **Check exit** and a new launch query `ipwho.is`, `ipinfo.io`, and `geojs.io` through the configured route. Two sources must agree on the public IP, country, timezone and ASN. The picker distinguishes the expected region label from the observed country and timezone. It no longer reads or writes the old five-minute GeoIP disk cache: a proxy can rotate exits without changing its URL. Single-source, conflicting or unavailable results do not drive automatic settings. GeoIP is an estimate, not a location guarantee; an already-running browser must be relaunched to adopt a new launch timezone.
-
-### Verification Pipeline
-Validate CLI arguments, contract hooks, and headless privacy engines:
 ```bash
+# Compatibility matrix, contract hooks, and signed native macOS Picker E2E
 node packaging/audit-cloakbrowser-compatibility.mjs
 ./packaging/verify-challenge-contract.sh
 ./packaging/test-picker-native-e2e.sh
+
+# Independent Chromix 3-session isolation & restart verification
+node selftest/run-independent-multisession.mjs
+
+# Headed live fingerprint audit through your proxy route
+node selftest/run-live-challenge-audit.mjs --headed --proxy-server http://127.0.0.1:7897 --site browserscan --site creepjs
 ```
 
-### Verification Targets
-* **`navigator.webdriver`**: Confirm that the live page does not expose automation state.
-* **WebRTC Leakage**: Confirm that candidates do not reveal the real local or public IP.
-* **BrowserScan**: Record the current bot-detection result for the exact engine build.
-* **CreepJS**: Inspect headless/stealth warnings and renderer consistency.
-* **FingerprintJS Pro**: Compare visitor stability within one account and separation across accounts; treat fraud/proxy scoring as site-dependent.
+</details>
+
+<details>
+<summary><strong>3. Encrypted <code>.ntrace</code> Backups, OAuth Broker & macOS Runtime Map</strong></summary>
+
+### Encrypted Workspace Backup (`.ntrace`)
+Export or restore from the Cloak Picker toolbar (**Workspace Backup**):
+- **Scope:** Includes all active and trashed account directories plus group/account ordering, collapsed/hidden group states, sidebar width, and custom mark presets. Excludes the browser engine binary and rebuildable caches/relay files.
+- **Cryptography & Integrity:** Streamed 1 MiB **AES-256-GCM** authenticated frames with `scrypt` (`N=32768`, `r=8`, `p=1`), 12–1024 character passphrases (never stored), full SHA-256 manifest verification before conflict preview, symlink/path-traversal rejection, and atomic rollback-safe restore (limits: 2,000 accounts, 500,000 entries, 64 GiB/file, 1 TiB total).
+
+### Headless OAuth Broker & Scheduled Keepalive
+- Run `./packaging/install-auth-refresh.sh` to install the macOS LaunchAgent (checks login + every 24 h; refreshes only due NoTrace-owned grants inside a 36-hour lead window; remove via `./packaging/uninstall-auth-refresh.sh`).
+- For headless multi-consumer setups (CPA, Cockpit Tools one-click access-only import, Sub2API JSON exchange, official reset-credit redemption, and SSH tunnel auto-failover), see [`docs/NOTRACE-BROKER.md`](docs/NOTRACE-BROKER.md).
+
+### macOS Runtime Paths & Optional Extras
+- **Cloak Picker App:** `/Applications/Cloak Picker.app`
+- **Daily PWA App Bundle:** `~/Applications/Chromium Apps.localized/NoTrace Browser.app` (apply durable full-bleed green Dock icon via `./packaging/set-pwa-icon.sh`)
+- **Engine Source Cache:** `~/.cloakbrowser/chromium-<version>[-pro]/Chromium.app/Contents/MacOS/Chromium`
+- **Marked Local TCC Runtime:** `~/.cloakbrowser/chromium-<version>[-pro]-notrace/Chromium.app/Contents/MacOS/Chromium` (repair TCC metadata via `./packaging/patch-chromium.sh`)
+- **Account Sandbox Root:** `~/Library/Application Support/NoTrace Browser/Accounts/<name>`
+- **Companion Extension (optional manual load):** Load `extension/cloak-companion/` via `chrome://extensions` with Developer Mode enabled if you want manual IP-timezone controls inside a standalone session.
+
+### Known Limitations & Workarounds
+- **First Bluetooth / Passkey Prompt:** macOS requires one manual user approval for Bluetooth Passkeys. With a persistent signing certificate, subsequent accounts and signed engine updates reuse the same TCC identity; ad-hoc signing (`-`) may re-prompt after rebuilds.
+- **Built-in Google Translate:** Ungoogled-Chromium decouples Google endpoints (`chrome.9oo91e.qjz9zk`), so the built-in Translate menu will fail. Load your preferred translation plugin as an unpacked extension instead.
+- **Standalone PWA Flags:** macOS Launchpad/Dock PWA shims cannot pass runtime flags such as `--proxy-server`. Use **Cloak Picker** or `cloak launch` whenever per-account proxy and fingerprint isolation are required.
+
+</details>
 
 ---
 
-## ⚠️ Limitations & Workarounds
-
-* **Bluetooth / Passkey Permission Scope**: macOS requires the user to approve the first Bluetooth prompt; an ordinary app cannot silently press **Allow**. After that one approval, Picker, CLI, and per-account launchers reuse the certificate-backed Chromium identity, so new accounts and normally signed engine updates do not produce another system Bluetooth prompt. Removing/changing the signing certificate or forcing ad-hoc signing creates a new TCC identity and requires one new approval. A website can still show its own Passkey chooser independently of this macOS permission.
-* **Google Translation Failure**: CloakBrowser is an *ungoogled-chromium* compilation; Google domains are decoupled (`chrome.9oo91e.qjz9zk`) at the network layer. Built-in translation will fail.
-  * *Workaround*: Sideload your preferred translation plugin as an **unpacked extension** in your profile workspace.
-* **PWA Flag Limitations**: The daily PWA launcher (launched directly from macOS Launchpad/Dock) cannot receive runtime flags like `--proxy-server` or `--fingerprint-webrtc-ip`. Use the **Multi-Account Picker** when strict proxy isolation and advanced seed-level masking are required.
-
----
-
-## 🤝 Credits & Acknowledgements
-
-NoTrace Browser orchestrates a separately obtained **CloakBrowser** Chromium binary and adds a native macOS picker, account workspace management, proxy tooling, and companion integration. The upstream wrapper and binary have distinct licensing and release terms; NoTrace does not bundle the binary, and users or distributors must review the current [CloakBrowser binary license](https://github.com/CloakHQ/CloakBrowser/blob/main/BINARY-LICENSE.md).
+<p align="center">
+  Ready to replace sluggish subscriptions with a native macOS workbench?<br/>
+  <a href="#quick-start"><strong>Build &amp; Launch in 3 Steps ↑</strong></a> · <a href="https://github.com/GravityPoet/notrace-browser/releases/latest"><strong>View v0.1.2 Source Release</strong></a>
+</p>
