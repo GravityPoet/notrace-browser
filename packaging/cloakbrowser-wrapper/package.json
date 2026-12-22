@@ -10,6 +10,6 @@
     "cloakbrowser": "0.8.1"
   },
   "devDependencies": {
-    "playwright-core": "1.64.0"
+    "playwright-core": "1.66.1"
   }
 }
