@@ -186,9 +186,9 @@ open -a "Cloak Picker"
 
 ### 身份契约与内核策略
 - **版本化身份契约：** 每个账号保存 `.cloak-profile.json` 及两份私有备份副本（损坏自动修复），锁定不可变 `profile_id`、永久环境编号、`hardware_profile_id`、固定 GPU bucket、渲染身份版本与实际内核版本。
-- **Native-First 原则：** 现代 CloakBrowser（`148.0.7778.215.3`、`151`–`156`）与 Chromix `152` 直接采用内核原生 GPU 与 UA-CH 身份，不再额外叠加破坏高熵提示的 `--user-agent` 或外部 renderer 覆盖。旧版页面级 Canvas/Audio 噪声钩子默认关闭，仅在显式设置 `CLOAK_COMPANION_PAGE_SPOOF=1` 时启用。
+- **Native-First 原则：** 现代 CloakBrowser（`148.0.7778.215.3`、`151`–`159`）与 Chromix `152` 直接采用内核原生 GPU 与 UA-CH 身份，不再额外叠加破坏高熵提示的 `--user-agent` 或外部 renderer 覆盖。旧版页面级 Canvas/Audio 噪声钩子默认关闭，仅在显式设置 `CLOAK_COMPANION_PAGE_SPOOF=1` 时启用。
 - **WebRTC 处理：** CloakBrowser 版本通过 `--fingerprint-webrtc-ip` 呈现配置出口 IP；独立 Chromix 152 使用 `disable_non_proxied_udp` 阻止绕过代理的 UDP 泄露（依赖 UDP 的实时音视频需站点支持 TCP/TURN）。
-- **签名候选更新与原子回滚：** 更新器锁定官方 MIT wrapper `0.7.3`（SHA256 + Ed25519 清单验签），绝不改写 wrapper 来源缓存，仅生成本地签名的 `-notrace` 运行副本，精确拦截已知回归版本（如 macOS `150.0.7871.114.3`），通过本地与有头门禁后原子切换 `current`；若已启用独立 Chromix 内核，定时更新器会校验并保留该选择，不会静默切回单席位内核。
+- **签名候选更新与原子回滚：** 更新器锁定官方 MIT wrapper `0.8.1`（SHA256 + Ed25519 清单验签），绝不改写 wrapper 来源缓存，仅生成本地签名的 `-notrace` 运行副本，精确拦截已知回归版本（如 macOS `150.0.7871.114.3`），通过本地与有头门禁后原子切换 `current`；若已启用独立 Chromix 内核，定时更新器会校验并保留该选择，不会静默切回单席位内核。
 
 ```bash
 # 只读演练更新决策

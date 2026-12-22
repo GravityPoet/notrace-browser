@@ -4,10 +4,10 @@
   "version": "1.0.0",
   "description": "Pinned official CloakBrowser binary installer used by NoTrace update staging.",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.12.0"
   },
   "dependencies": {
-    "cloakbrowser": "0.7.3"
+    "cloakbrowser": "0.8.1"
   },
   "devDependencies": {
     "playwright-core": "1.64.0"

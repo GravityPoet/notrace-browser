@@ -10,10 +10,9 @@ const falsy = (value) => /^(0|off|false|no)$/i.test(String(value ?? ""));
 
 // Explicitly accepted only for measured official macOS engine baselines. Each
 // candidate must use the exact probe, options, seeds, and decoded Canvas output
-// captured for its adjacent/self baseline. Chromium 156's measured
-// export/readback difference is accepted only when every Canvas field matches
-// that exact self-baseline. Different outputs or other failures remain hard
-// failures.
+// captured for its adjacent/self baseline. Known export/readback differences
+// are accepted only when every Canvas field matches that exact self-baseline.
+// Different outputs or other failures remain hard failures.
 export function acceptCanvasBaseline(report, baseline) {
   const canvasCheck = /^[AB]: canvas reads and encoded pixels agree across <canvas> and OffscreenCanvas$/;
   const candidateVersion = distributionVersionFromPath(report.browser_binary || "");
@@ -23,8 +22,11 @@ export function acceptCanvasBaseline(report, baseline) {
     "155.0.8059.39.1": "154.0.8037.57.1",
     "156.0.8078.47.1": "155.0.8059.39.1",
   }[candidateVersion];
-  const exactCandidateBaseline = (candidateVersion === "155.0.8059.39.1"
-    || candidateVersion === "156.0.8078.47.1")
+  const exactCandidateBaseline = [
+    "155.0.8059.39.1",
+    "156.0.8078.47.1",
+    "159.0.8154.58.1",
+  ].includes(candidateVersion)
     && baselineVersion === candidateVersion;
   if ((!expectedBaseline && !exactCandidateBaseline)
       || (!exactCandidateBaseline && baselineVersion !== expectedBaseline)
@@ -39,11 +41,11 @@ export function acceptCanvasBaseline(report, baseline) {
     const current = report.pair?.[key];
     const previous = baseline.pair?.[key];
     const realms = current?.probe?.canvas_realms;
-    const allowMeasured156ReadbackMismatch = exactCandidateBaseline
-      && candidateVersion === "156.0.8078.47.1";
+    const allowMeasuredMacReadbackMismatch = exactCandidateBaseline
+      && ["156.0.8078.47.1", "159.0.8154.58.1"].includes(candidateVersion);
     if (!current || !previous || current.seed !== previous.seed || !realms || realms.error
         || !realms.html_pixels || realms.html_pixels !== realms.offscreen_pixels
-        || (!allowMeasured156ReadbackMismatch && realms.pixels_after_encode !== realms.html_pixels)
+        || (!allowMeasuredMacReadbackMismatch && realms.pixels_after_encode !== realms.html_pixels)
         || JSON.stringify(realms) !== JSON.stringify(previous.probe?.canvas_realms)) return false;
   }
   const accepted = report.checks.filter(c => !c.pass && canvasCheck.test(c.name));

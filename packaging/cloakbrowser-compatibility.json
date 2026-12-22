@@ -1,18 +1,20 @@
 {
   "schema_version": 1,
-  "reviewed_at": "2026-11-28",
+  "reviewed_at": "2026-12-23",
   "platform": "macos",
   "wrapper": {
     "package": "cloakbrowser",
-    "approved_versions": ["0.7.3"],
-    "node": "^20.19.0 || >=22.12.0",
+    "approved_versions": [
+      "0.8.1"
+    ],
+    "node": ">=22.12.0",
     "license": "MIT",
-    "integrity": "sha512-OAWThciCtQlnMniu5mmpQLuLejdKU8/O34/au/y3eBHHVeYpiN/LLAxityYxhQoitTpPeGx5Pv4OahTkZ2iijg==",
-    "upstream_git_head": "fa3716eaf83b30fed46cf4b6bc5de01c3e4ce564",
+    "integrity": "sha512-zf0k+hbQpeU6LAwh8TkXX3VArnvpXvf6vhNKVKNTDx0gMfI39x3H6Y/N0LnHwOWG5BGK6bg0kkJJbbKcj8CK3Q==",
+    "upstream_git_head": "e73ed131e7fe260edf048517d607f2bd7fe4abfc",
     "dependencies": {
-      "tar": "^7.0.0"
+      "tar": "^8.0.2"
     },
-    "macos_stable_engine": "156.0.8078.47.1",
+    "macos_stable_engine": "159.0.8154.58.1",
     "upstream_release_api": "https://api.github.com/repos/CloakHQ/CloakBrowser/releases/latest",
     "upstream_changelog": "https://raw.githubusercontent.com/CloakHQ/CloakBrowser/main/CHANGELOG.md"
   },
@@ -31,50 +33,80 @@
       "version": "145.0.7632.109.2",
       "status": "approved",
       "identity_mode": "legacy-overrides",
-      "runtime_modes": ["source-cache", "local-tcc-runtime"],
+      "runtime_modes": [
+        "source-cache",
+        "local-tcc-runtime"
+      ],
       "notes": "Current macOS compatibility baseline. A promoted runtime still requires every promotion gate."
     },
     {
       "version": "148.0.7778.215.3",
       "status": "review-required",
       "identity_mode": "native-engine",
-      "runtime_modes": ["source-cache", "local-tcc-runtime"],
+      "runtime_modes": [
+        "source-cache",
+        "local-tcc-runtime"
+      ],
       "notes": "Native identity threshold is implemented, but this exact build is not pre-approved without a fresh local and live gate run."
     },
     {
       "version": "150.0.7871.114.3",
       "status": "blocked",
       "identity_mode": "native-engine",
-      "runtime_modes": ["source-cache"],
+      "runtime_modes": [
+        "source-cache"
+      ],
       "notes": "Blocked on macOS because of the confirmed browserTampering regression; older wrapper releases still resolve this Stable build on macOS."
     },
     {
       "version": "151.0.7922.108.3",
       "status": "approved",
       "identity_mode": "native-engine",
-      "runtime_modes": ["source-cache", "local-tcc-runtime"],
+      "runtime_modes": [
+        "source-cache",
+        "local-tcc-runtime"
+      ],
       "notes": "Previous official macOS Stable retained as the rollback target for the 154 upgrade."
     },
     {
       "version": "154.0.8037.57.1",
       "status": "approved",
       "identity_mode": "native-engine",
-      "runtime_modes": ["source-cache", "local-tcc-runtime"],
+      "runtime_modes": [
+        "source-cache",
+        "local-tcc-runtime"
+      ],
       "notes": "Official macOS ARM64 Stable published on 2026-10-06 UTC. Eligible for staging only: promotion still requires signed wrapper download, local contract, headed live challenge and native Picker E2E gates. Retain official 151 for rollback."
     },
     {
       "version": "155.0.8059.39.1",
       "status": "approved",
       "identity_mode": "native-engine",
-      "runtime_modes": ["source-cache", "local-tcc-runtime"],
+      "runtime_modes": [
+        "source-cache",
+        "local-tcc-runtime"
+      ],
       "notes": "Official macOS ARM64 Stable published on 2026-10-20 UTC. Staged source passed signature/hash checks; modern launches now pin platformVersion=15.5.0. The upstream noise-enabled Canvas export mismatch is accepted only with the exact 155 self-baseline under update-gates; promotion still requires a fresh privacy route and headed live gate. Retain official 154 and 151 for rollback."
     },
     {
       "version": "156.0.8078.47.1",
       "status": "approved",
       "identity_mode": "native-engine",
-      "runtime_modes": ["source-cache", "local-tcc-runtime"],
-      "notes": "Official macOS ARM64 Stable published on 2026-11-03 UTC. The exact 156 self-baseline records the stable macOS Canvas export/readback difference. Staging and promotion require fresh wrapper 0.7.3 license-aware download, signed manifest/hash verification, local contract, headed live challenge and native Picker E2E gates. Retain official 155 and 154 for rollback."
+      "runtime_modes": [
+        "source-cache",
+        "local-tcc-runtime"
+      ],
+      "notes": "Official macOS ARM64 Stable published on 2026-11-03 UTC. Retained as the rollback target for the 159 promotion."
+    },
+    {
+      "version": "159.0.8154.58.1",
+      "status": "approved",
+      "identity_mode": "native-engine",
+      "runtime_modes": [
+        "source-cache",
+        "local-tcc-runtime"
+      ],
+      "notes": "Official macOS ARM64 Stable published on 2026-12-15 UTC. Chromium 159 updates Chrome identity, Canvas and stock browser behavior. Promotion requires fresh wrapper 0.8.1 license-aware download, signed manifest/hash verification, local contract, exact 159 Canvas self-baseline, headed live challenge and native Picker E2E gates. Retain official 156 for rollback."
     }
   ]
 }

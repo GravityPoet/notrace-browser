@@ -53,7 +53,7 @@ Standard Chrome profiles and Tauri/WKWebView wrappers share your real hardware f
 
 ### 1. Engine-Native Isolation Without Seat Lock-In
 - **What you get:** Run multiple real macOS browser sessions simultaneously with per-account pinned seeds, coherent hardware templates (never contradictory CPU/GPU/UA sliders), and atomic engine rollback — without forcing a proprietary vendor seat limit.
-- **How it works:** Pair NoTrace with either the independent BSD-3-Clause **[Chromix 152.0.7977.82](https://github.com/xiaozhou26/Chromix/releases/tag/v152.0.7977.82)** ARM64 runtime (no vendor seat check) or a separately obtained **CloakBrowser** binary (`145`–`156` tracked via [`packaging/cloakbrowser-compatibility.json`](packaging/cloakbrowser-compatibility.json)).
+- **How it works:** Pair NoTrace with either the independent BSD-3-Clause **[Chromix 152.0.7977.82](https://github.com/xiaozhou26/Chromix/releases/tag/v152.0.7977.82)** ARM64 runtime (no vendor seat check) or a separately obtained **CloakBrowser** binary (`145`–`159` tracked via [`packaging/cloakbrowser-compatibility.json`](packaging/cloakbrowser-compatibility.json)).
 - **Boundary:** Normal launches are native-first (no invasive page-level `Function.prototype.toString` hooks by default). Different engines yield different fingerprints for the same seed; results always depend on engine version, proxy quality, and target site rules.
 
 ### 2. Built-In Rust Proxy Relay & Dual-Source Exit Verification
@@ -186,9 +186,9 @@ Compatibility launcher with optional target URL (defaults to `https://chatgpt.co
 
 ### Identity & Stealth Architecture
 - **Versioned Identity Contract:** Each profile persists `.cloak-profile.json` plus two private backup replicas (auto-repaired if damaged), binding an immutable `profile_id`, permanent environment number, `hardware_profile_id`, pinned GPU bucket, render-identity version, kernel version, and engine build.
-- **Native-First Policy:** Modern CloakBrowser (`148.0.7778.215.3`, `151`–`156`) and Chromix `152` rely on native engine GPU/UA-CH identity rather than stacking external renderer or raw `--user-agent` overrides. Legacy page-level Canvas/Audio hooks exist strictly as opt-in (`CLOAK_COMPANION_PAGE_SPOOF=1`) and are off by default.
+- **Native-First Policy:** Modern CloakBrowser (`148.0.7778.215.3`, `151`–`159`) and Chromix `152` rely on native engine GPU/UA-CH identity rather than stacking external renderer or raw `--user-agent` overrides. Legacy page-level Canvas/Audio hooks exist strictly as opt-in (`CLOAK_COMPANION_PAGE_SPOOF=1`) and are off by default.
 - **WebRTC Handling:** CloakBrowser builds receive `--fingerprint-webrtc-ip` to present the configured exit IP; the independent Chromix 152 runtime enforces `disable_non_proxied_udp` to prevent non-proxied UDP leaks (UDP-only calls require site TCP/TURN support).
-- **Signed Update Staging & Rollback:** The CloakBrowser updater pins the official MIT wrapper (`0.7.3`, SHA256 + Ed25519 manifest checks), keeps the wrapper source cache untouched, creates a locally signed `-notrace` copy, blocks known regressed builds (e.g. macOS `150.0.7871.114.3`), and promotes `current` atomically only after passing local and headed gates. If an independent Chromix runtime is active, the updater verifies and preserves it without replacing it.
+- **Signed Update Staging & Rollback:** The CloakBrowser updater pins the official MIT wrapper (`0.8.1`, SHA256 + Ed25519 manifest checks), keeps the wrapper source cache untouched, creates a locally signed `-notrace` copy, blocks known regressed builds (e.g. macOS `150.0.7871.114.3`), and promotes `current` atomically only after passing local and headed gates. If an independent Chromix runtime is active, the updater verifies and preserves it without replacing it.
 
 ```bash
 # Check update eligibility (read-only)

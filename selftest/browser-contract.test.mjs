@@ -58,6 +58,14 @@ test("the accepted Canvas baseline is exact-version, exact-output and cannot wai
   const selfCandidate156 = structuredClone(selfBaseline156);
   assert.equal(acceptCanvasBaseline(selfCandidate156, selfBaseline156), true);
   assert.equal(selfCandidate156.known_issues[0].id, "cloak-156.0.8078.47.1-canvas-self-baseline");
+  const baseline159 = { ...structuredClone(candidate156),
+    browser_binary: "/cache/chromium-159.0.8154.58.1-pro-notrace/Chromium.app/Contents/MacOS/Chromium" };
+  for (const sample of [baseline159.pair.a, baseline159.pair.b]) {
+    sample.probe.canvas_realms.pixels_after_encode = "encoded-readback-diff-159";
+  }
+  const selfCandidate159 = structuredClone(baseline159);
+  assert.equal(acceptCanvasBaseline(selfCandidate159, baseline159), true);
+  assert.equal(selfCandidate159.known_issues[0].id, "cloak-159.0.8154.58.1-canvas-self-baseline");
   const unrelated = candidate();
   unrelated.checks[2].pass = false;
   assert.equal(acceptCanvasBaseline(unrelated, baseline), true);

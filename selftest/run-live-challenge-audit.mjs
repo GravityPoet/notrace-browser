@@ -934,7 +934,6 @@ async function runPlaywrightAudit(opts, plan, env, resultDir, report, localAudit
       executablePath: plan.browser_binary,
       env: { ...env, TZ: plan.geo?.timezone || process.env.TZ || "" },
     },
-    viewport: null,
   });
   try {
     const page = context.pages()[0] || await context.newPage();

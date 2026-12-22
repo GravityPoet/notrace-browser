@@ -416,7 +416,6 @@ async function runProbe(serverUrl, opts, seed, writeStorage) {
         humanize: false,
         args: launchArgs,
         launchOptions: { executablePath: BIN },
-        viewport: null,
       });
       const page = context.pages()[0] || await context.newPage();
       const pageErrors = [];
