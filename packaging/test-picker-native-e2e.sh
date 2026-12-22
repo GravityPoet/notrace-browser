@@ -48,7 +48,9 @@ cleanup() {
     printf 'native-e2e-temp=%s\n' "$tmp_real" >&2
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 browser_root="$tmp/browser"
 version_dir="$browser_root/chromium-145.0.7632.109.2"
@@ -57,7 +59,7 @@ account_base="$tmp/accounts/native-e2e-profile-root-with-a-deliberately-long-pat
 account_dir="$account_base/native-e2e-account"
 sync_account_dir="$account_base/native-e2e-sync-account"
 close_account_dir="$account_base/native-e2e-auth-close-account"
-success_account_dir="$account_base/native-e2e-auth-success-account"
+success_account_dir="$account_base/native-e2e-work-profile"
 report="$tmp/cloak-picker-native-e2e-report.json"
 log="$tmp/picker.log"
 mkdir -p "$(dirname "$browser")" "$account_dir" "$sync_account_dir" "$close_account_dir" "$success_account_dir"
@@ -92,6 +94,7 @@ chmod 600 "$success_account_dir/.cloak-seed" "$success_account_dir/.cloak-create
 # real native click path without using a real account or OpenAI credentials.
 cat > "$tmp/broker-fixture.py" <<'PYFIX'
 import json, sys, time
+import base64
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 class Handler(BaseHTTPRequestHandler):
@@ -109,10 +112,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"error": "reauth_required"}).encode())
             return
         if self.path.endswith("/quota"):
+            value = Handler.completed_grant if Handler.completed_grant and self.path.split("/")[-2] == Handler.completed_grant["key"] else Handler.metadata
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"account_id": Handler.metadata["account_id"], "email": Handler.metadata["email"], "fetched_at": 1899000000, "generation": Handler.metadata["generation"], "windows": [{"name": "周", "used_percent": 0 if Handler.reset_request_ids else 16, "remaining_percent": 100 if Handler.reset_request_ids else 84, "reset_at": 1900003600, "limit_window_seconds": 604800}], "reset_count": 0 if Handler.reset_request_ids else 1, "reset_count_available": True}).encode())
+            self.wfile.write(json.dumps({"account_id": value["account_id"], "email": value["email"], "fetched_at": 1899000000, "generation": value["generation"], "windows": [{"name": "周", "used_percent": 0 if Handler.reset_request_ids else 16, "remaining_percent": 100 if Handler.reset_request_ids else 84, "reset_at": 1900003600, "limit_window_seconds": 604800}], "reset_count": 0 if Handler.reset_request_ids else 1, "reset_count_available": True}).encode())
             return
         rows = []
         if profile.exists():
@@ -141,12 +145,32 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/grant"):
             # Only disposable synthetic OAuth bytes from this test can arrive.
             profile_id = self.path.split("/")[-2]
-            Handler.completed_grant = {**Handler.metadata, "key": profile_id, "email": "native-e2e-auth-success-account", "generation": 1, "cpa_enabled": False, "cpa_synced_generation": None, "cpa_sync_error": None}
+            values = settings["tokens"]
+            payload = values["_".join(("id", "token"))].split(".")[1]
+            email = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["email"]
+            account_id = values["account_id"]
+            current = Handler.completed_grant
+            if current and (current["key"] != profile_id or current["account_id"] != account_id):
+                self.send_error(409)
+                return
+            Handler.completed_grant = {**Handler.metadata, "key": profile_id, "email": email, "account_id": account_id, "generation": current["generation"] + 1 if current else 1, "cpa_enabled": False, "cpa_synced_generation": None, "cpa_sync_error": None}
             time.sleep(1)
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps(Handler.completed_grant).encode())
+            return
+        if self.path.endswith("/reset"):
+            current = Handler.completed_grant
+            if not current or self.path.split("/")[-2] != current["key"]:
+                self.send_error(404)
+                return
+            Handler.completed_grant = None
+            receipt = {"key": current["key"], "old_email": current["email"], "archived": True, "cpa_archived_files": 0}
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(receipt).encode())
             return
         if self.path.endswith("/cpa") and settings.get("enabled") is False:
             Handler.metadata["cpa_enabled"] = False
@@ -187,7 +211,9 @@ import base64, json, os, sys, time
 from pathlib import Path
 home = Path(os.environ["CODEX_HOME"])
 account_base = Path(os.environ["CLOAK_ACCOUNT_BASE"])
-profile = account_base / "native-e2e-auth-success-account"
+profile = account_base / "native-e2e-work-profile"
+login_count = profile / ".native-auth-logins"
+email = ""
 events = home.parent / ".native-auth-events"
 def trace(event):
     with events.open("a") as log:
@@ -204,29 +230,34 @@ for line in sys.stdin:
         result = {"loginId": "native-e2e", "authUrl": "https://auth.openai.com/oauth/authorize?state=synthetic"}
         trace("login-start")
         phases = profile / ".native-auth-window-phases"
-        if phases.exists():
+        attempt = int(login_count.read_text()) + 1 if login_count.exists() else 1
+        if phases.exists() and attempt == 1:
             phases.rename(phases.with_name(phases.name + ".previous"))
         emit({"id": message["id"], "result": result})
         deadline = time.monotonic() + 30
-        while not phases.exists() or "close" not in phases.read_text().splitlines():
+        while attempt == 1 and (not phases.exists() or "close" not in phases.read_text().splitlines()):
             if time.monotonic() >= deadline:
                 raise RuntimeError("synthetic browser did not close")
             time.sleep(0.05)
-        trace("window-closed")
-        time.sleep(4.2)
-        email = profile.name
+        if attempt == 1:
+            trace("window-closed")
+            time.sleep(4.2)
+        test_domain = ".".join(("example", "test"))
+        email = {1: "native-e2e-auth-confirmed@" + test_domain, 2: "native-e2e-auth-renamed@" + test_domain, 3: "native-e2e-auth-switched@" + test_domain}[attempt]
+        account_id = "synthetic-account" if attempt < 3 else "synthetic-replacement"
         expiry = int(time.time()) + 864000
         access = jwt({"exp": expiry, "https://api.openai.com/profile": {"email": email}, "https://api.openai.com/auth": {"chatgpt_plan_type": "pro"}})
-        tokens = {"_".join(("access", "token")): access, "_".join(("id", "token")): jwt({"email": email, "exp": expiry}), "_".join(("refresh", "token")): "synthetic-native-closed-success", "account_id": "synthetic-account"}
+        tokens = {"_".join(("access", "token")): access, "_".join(("id", "token")): jwt({"email": email, "exp": expiry}), "_".join(("refresh", "token")): f"synthetic-native-success-{attempt}", "account_id": account_id}
         (home / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt", "tokens": tokens}))
         os.chmod(home / "auth.json", 0o600)
+        login_count.write_text(str(attempt))
         trace("credentials-written")
         emit({"method": "account/login/completed", "params": {"loginId": "native-e2e", "success": True}})
         trace("success-sent")
         continue
     elif message.get("method") == "account/read":
         trace("account-read")
-        result = {"account": {"type": "chatgpt", "email": profile.name, "planType": "pro"}, "requiresOpenaiAuth": True}
+        result = {"account": {"type": "chatgpt", "email": email, "planType": "pro"}, "requiresOpenaiAuth": True}
     else:
         continue
     emit({"id": message["id"], "result": result})
@@ -290,6 +321,9 @@ node -e '
     "native-auth-browser-close-stops-and-retry-recovers",
     "native-auth-reuses-existing-profile-tab",
     "native-auth-success-after-browser-close-retained",
+    "native-auth-first-login-replaces-custom-name-with-email",
+    "native-auth-same-account-email-change",
+    "native-auth-switch-without-closing-browser",
     "searched-account-context-preserves-selection",
     "account-context-submenu-and-restore",
     "bulk-workspace-large-actions",

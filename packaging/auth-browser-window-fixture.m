@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
         if ([NSProcessInfo.processInfo.environment[@"CLOAK_AUTH_FIXTURE_PROFILE_GATE"] isEqual:@"1"]) {
             BOOL target = NO;
             for (NSString *argument in NSProcessInfo.processInfo.arguments) {
-                if ([argument hasPrefix:@"--user-data-dir="] && ([argument hasSuffix:@"/native-e2e-auth-close-account"] || [argument hasSuffix:@"/native-e2e-auth-success-account"])) target = YES;
+                if ([argument hasPrefix:@"--user-data-dir="] && ([argument hasSuffix:@"/native-e2e-auth-close-account"] || [argument hasSuffix:@"/native-e2e-work-profile"])) target = YES;
             }
             if (!target) return 76;
         }
@@ -113,6 +113,9 @@ int main(int argc, char **argv) {
             }
         }
         [fixture performSelector:@selector(report:) withObject:@"ready" afterDelay:0.3];
+        NSString *profilePath = profilePathFromArguments(argc, argv);
+        BOOL shouldTimeClose = ![profilePath hasSuffix:@"/native-e2e-work-profile"] ||
+            ![[NSFileManager defaultManager] fileExistsAtPath:[profilePath stringByAppendingPathComponent:@".native-auth-logins"]];
         if ([NSProcessInfo.processInfo.environment[@"CLOAK_AUTH_TEST_TIMED"] isEqual:@"1"]) {
             NSArray *actions = @[@"hide", @"show", @"minimize", @"show", @"close"];
             // Leave a real post-restore window for the Picker's native E2E
@@ -120,7 +123,9 @@ int main(int argc, char **argv) {
             // after the app-server reports the browser open; a close at 13s
             // could race that assertion on a slow launch.
             NSArray *delays = @[@4, @6, @8, @10, @16];
-            for (NSUInteger i = 0; i < actions.count; i++) [fixture performSelector:@selector(perform:) withObject:actions[i] afterDelay:[delays[i] doubleValue]];
+            if (shouldTimeClose) {
+                for (NSUInteger i = 0; i < actions.count; i++) [fixture performSelector:@selector(perform:) withObject:actions[i] afterDelay:[delays[i] doubleValue]];
+            }
         } else {
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
                 char input[32];

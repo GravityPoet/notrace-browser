@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { KeyRound, Loader2, RefreshCw } from "lucide-react";
 
+export type AuthorizationNameUpdate = { kind: "updated"; profile_id: string; authorized_name: string | null }
+  | { kind: "conflict" | "not_saved" };
 export type AuthStatus = {
   account: string;
   state: "missing" | "connected" | "expiring" | "expired" | "reauth_required" | "refresh_failed";
@@ -15,6 +17,7 @@ export type AuthStatus = {
   next_retry_at: number | null;
   authority: "no_trace" | "codex" | "cpa" | "cockpit" | "broker";
   message: string | null;
+  authorization_name_update?: AuthorizationNameUpdate;
 };
 
 export type AuthLoginPhase = "preparing" | "opening_browser" | "waiting_browser" | "confirming" | "saving_credentials";

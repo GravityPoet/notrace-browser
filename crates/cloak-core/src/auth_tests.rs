@@ -172,7 +172,7 @@ fn external_authority_blocks_no_trace_rotation_until_explicit_takeover() {
 fn broker_handoff_freezes_refresh_before_sending_even_if_reply_is_lost() {
     let f = Fixture::new();
     f.seed(now() + 3600);
-    let result = with_broker_handoff(&f.config, &f.name, |_profile_id, _body| -> Result<()> {
+    let result = with_broker_handoff(&f.config, &f.name, None, |_profile_id, _body| {
         assert_eq!(policy(&f.home).unwrap().authority, AuthAuthority::Broker);
         assert!(!policy(&f.home).unwrap().enabled);
         Err(CloakError::Auth("synthetic lost reply".into()))
@@ -373,7 +373,94 @@ fn wrong_account_does_not_overwrite_existing_auth() {
 }
 
 #[test]
-fn same_account_id_allows_email_change_without_identity_reset() {
+fn broker_only_binding_rejects_the_wrong_account_before_saving_locally() {
+    let f = Fixture::new();
+    let profile = crate::read_account(&f.config, &f.name).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    crate::write_secret_atomic(
+        &f.config.repo_root.join(".notrace-broker-client.json"),
+        &json!({
+            "endpoint": endpoint, "admin_key": "synthetic-test-key-0000000000000000"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let response = json!([{
+        "key": profile.profile_id, "email": f.name, "account_id": "synthetic-account",
+        "plan_type": "plus", "expires_at": now() + 86400, "last_refresh_at": now(),
+        "generation": 1, "next_refresh_at": now() + 3600, "next_retry_at": null, "error": null,
+        "cpa_enabled": false, "cpa_synced_generation": null, "cpa_sync_error": null, "cockpit_synced_generation": null,
+    }]).to_string();
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut stream = loop {
+            if let Ok((stream, _)) = listener.accept() {
+                break stream;
+            }
+            assert!(Instant::now() < deadline, "no Broker binding lookup");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with("GET /v1/admin/accounts "));
+        loop {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+    });
+    let result = login_with(
+        &f.config,
+        &f.name,
+        &f.provider("replacement"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    );
+    server.join().unwrap();
+    assert!(matches!(result, Err(CloakError::Auth(error)) if error == Failure::Identity.message()));
+    assert!(auth_status(&f.config, &f.name).unwrap().email.is_none());
+    assert!(crate::read_account(&f.config, &f.name)
+        .unwrap()
+        .authorized_name
+        .is_none());
+    assert!(!f.home.join(".pending-login").exists());
+}
+
+#[test]
+fn first_login_uses_authorized_email_instead_of_unbound_directory_name() {
+    let f = Fixture::new();
+    let original = crate::read_account(&f.config, &f.name).unwrap();
+    let status = login_with(
+        &f.config,
+        &f.name,
+        &f.provider("replacement"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    )
+    .unwrap();
+
+    assert_eq!(status.state, AuthState::Connected);
+    assert_eq!(status.email.as_deref(), Some("replacement@example.com"));
+    let saved = crate::list_accounts(&f.config).unwrap().pop().unwrap();
+    assert_eq!(saved.authorized_name.as_deref(), status.email.as_deref());
+    assert_eq!(saved.profile_id, original.profile_id);
+    assert_eq!(saved.serial, original.serial);
+    assert_eq!(saved.profile_path, original.profile_path);
+    assert_eq!(auth_home(&f.config, &f.name, false).unwrap(), f.home);
+}
+
+#[test]
+fn same_account_id_allows_email_change_and_updates_name_without_reset() {
     let f = Fixture::new();
     f.seed(now() + 864000);
 
@@ -388,6 +475,129 @@ fn same_account_id_allows_email_change_without_identity_reset() {
 
     assert_eq!(status.email.as_deref(), Some("renamed@example.com"));
     assert_eq!(status.state, AuthState::Connected);
+    assert_eq!(
+        crate::read_account(&f.config, &f.name)
+            .unwrap()
+            .authorized_name
+            .as_deref(),
+        status.email.as_deref()
+    );
+}
+
+#[test]
+fn first_login_replaces_a_custom_environment_name_with_the_authorized_email() {
+    let f = Fixture::new();
+    let renamed = crate::rename_account(&f.config, &f.name, "work-profile").unwrap();
+    let status = login_with(
+        &f.config,
+        &renamed.name,
+        &f.provider("renamed"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    )
+    .unwrap();
+    assert_eq!(status.email.as_deref(), Some("renamed@example.com"));
+    assert!(matches!(status.authorization_name_update,
+        Some(AuthorizationNameUpdate::Updated { ref profile_id, ref authorized_name })
+        if profile_id == &renamed.profile_id && authorized_name.as_deref() == Some("renamed@example.com")));
+    let saved = crate::read_account(&f.config, &renamed.name).unwrap();
+    assert_eq!(saved.name, "work-profile");
+    assert_eq!(saved.authorized_name.as_deref(), status.email.as_deref());
+    assert_eq!(saved.profile_path, renamed.profile_path);
+    assert_eq!(saved.profile_id, renamed.profile_id);
+}
+
+#[test]
+fn reauthorizing_the_same_email_replaces_a_manual_name() {
+    let f = Fixture::new();
+    f.seed(now() + 864000);
+    let renamed = crate::rename_account(&f.config, &f.name, "work-profile").unwrap();
+    let status = login_with(
+        &f.config,
+        &renamed.name,
+        &f.provider("success"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    )
+    .unwrap();
+    let saved = crate::read_account(&f.config, &renamed.name).unwrap();
+    assert_eq!(status.email.as_deref(), Some(f.name.as_str()));
+    assert_eq!(saved.authorized_name, status.email);
+    assert_eq!(saved.profile_id, renamed.profile_id);
+    assert_eq!(saved.profile_path, renamed.profile_path);
+}
+
+#[test]
+fn switching_only_replaces_a_custom_email_label_after_success() {
+    let f = Fixture::new();
+    fixture_auth(&f.home, "different@example.com", now() + 864000, "old");
+    let profile = crate::read_account(&f.config, &f.name).unwrap();
+    crate::broker_reset_identity(&f.config, &f.name, &profile.profile_id).unwrap();
+    assert!(login_with(
+        &f.config,
+        &f.name,
+        &f.provider("slow"),
+        &AtomicBool::new(true),
+        |_| Ok(None)
+    )
+    .is_err());
+    assert_eq!(
+        auth_status(&f.config, &f.name).unwrap().state,
+        AuthState::Missing
+    );
+    assert!(crate::read_account(&f.config, &f.name)
+        .unwrap()
+        .authorized_name
+        .is_none());
+    let status = login_with(
+        &f.config,
+        &f.name,
+        &f.provider("replacement"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    )
+    .unwrap();
+    assert_eq!(status.email.as_deref(), Some("replacement@example.com"));
+    let saved = crate::read_account(&f.config, &f.name).unwrap();
+    assert_eq!(saved.authorized_name.as_deref(), status.email.as_deref());
+    assert_eq!(saved.profile_id, profile.profile_id);
+}
+
+#[cfg(unix)]
+#[test]
+fn running_browser_does_not_block_switch_but_busy_auth_does() {
+    let f = Fixture::new();
+    f.seed(now() + 864000);
+    let profile = crate::read_account(&f.config, &f.name).unwrap();
+    let original_auth = fs::read(f.home.join("auth.json")).unwrap();
+    let inode = fs::metadata(&profile.profile_path).unwrap().ino();
+    let mut browser = Command::new("/bin/sh")
+        .args(["-c", "read -r unused || :", "fixture"])
+        .arg(format!(
+            "--user-data-dir={}",
+            profile.profile_path.display()
+        ))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(crate::account_is_running(&f.config, &f.name).unwrap());
+    let busy = lock(&f.home.join(".operation.lock")).unwrap();
+    let error = crate::broker_reset_identity(&f.config, &f.name, &profile.profile_id).unwrap_err();
+    assert!(matches!(error, CloakError::Auth(message) if message == Failure::Busy.message()));
+    assert_eq!(fs::read(f.home.join("auth.json")).unwrap(), original_auth);
+    drop(busy);
+    crate::broker_reset_identity(&f.config, &f.name, &profile.profile_id).unwrap();
+    let archives = f.home.parent().unwrap().join(".recovery");
+    let archived = archives.read_dir().unwrap().next().unwrap().unwrap().path();
+    assert_eq!(fs::read(archived.join("auth.json")).unwrap(), original_auth);
+    assert_eq!(
+        auth_status(&f.config, &f.name).unwrap().state,
+        AuthState::Missing
+    );
+    assert_eq!(fs::metadata(&profile.profile_path).unwrap().ino(), inode);
+    assert!(crate::account_is_running(&f.config, &f.name).unwrap());
+    drop(browser.stdin.take());
+    assert!(browser.wait().unwrap().success());
 }
 #[test]
 fn cancellation_keeps_existing_auth_and_cleans_pending_login() {
@@ -475,7 +685,7 @@ fn reset_account_auth_detaches_identity_without_removing_browser_profile() {
     let status = crate::reset_account_auth(&f.config, &f.name).unwrap();
     assert_eq!(status.state, AuthState::Missing);
     assert!(f.home.exists());
-    assert!(policy(&f.home).unwrap().identity_detached);
+    assert!(!status.auto_refresh);
     assert!(f.config.profile_dir(&f.name).exists());
     let recovery = f
         .config
@@ -509,7 +719,13 @@ fn detached_identity_can_bind_a_different_email_after_reset() {
     .unwrap();
 
     assert_eq!(status.email.as_deref(), Some("replacement@example.com"));
-    assert!(!policy(&f.home).unwrap().identity_detached);
+    assert_eq!(
+        crate::read_account(&f.config, &f.name)
+            .unwrap()
+            .authorized_name
+            .as_deref(),
+        status.email.as_deref()
+    );
     assert_eq!(
         auth_status(&f.config, &f.name).unwrap().state,
         AuthState::Connected
@@ -521,13 +737,7 @@ fn detached_identity_can_bind_a_different_email_after_reset() {
 fn authorization_name_sync_stores_alias_without_moving_browser_profile() {
     let f = Fixture::new();
     f.seed(now() + 864000);
-    fixture_auth(
-        &f.home,
-        "replacement@example.com",
-        now() + 864000,
-        "replacement",
-    );
-    let profile_id = crate::read_account(&f.config, &f.name).unwrap().profile_id;
+    let original = crate::read_account(&f.config, &f.name).unwrap();
     let original_path = f.config.profile_dir(&f.name);
     let original_inode = std::fs::metadata(&original_path).unwrap().ino();
     // Hold the same --user-data-dir as Chromium without using a real browser.
@@ -540,69 +750,54 @@ fn authorization_name_sync_stores_alias_without_moving_browser_profile() {
         .unwrap();
     assert!(crate::account_is_running(&f.config, &f.name).unwrap());
 
-    let synced = crate::sync_authorization_name(
+    let status = login_with(
         &f.config,
         &f.name,
-        &profile_id,
-        &f.name,
-        "replacement@example.com",
+        &f.provider("renamed"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
     )
     .unwrap();
-
-    assert_eq!(synced.name, f.name);
-    assert_eq!(
-        synced.authorized_name.as_deref(),
-        Some("replacement@example.com")
+    assert!(
+        matches!(status.authorization_name_update, Some(AuthorizationNameUpdate::Updated { ref profile_id, ref authorized_name })
+        if profile_id == &original.profile_id && authorized_name.as_deref() == Some("renamed@example.com"))
     );
     assert_eq!(
         std::fs::metadata(&original_path).unwrap().ino(),
         original_inode
     );
-    assert!(!f.config.profile_dir("replacement@example.com").exists());
-    let next = "second@example.com";
-    fixture_auth(&f.home, next, now() + 864000, "second");
-    crate::sync_authorization_name(
-        &f.config,
-        &f.name,
-        &profile_id,
-        "replacement@example.com",
-        next,
-    )
-    .unwrap();
+    assert!(!f.config.profile_dir("renamed@example.com").exists());
     let reloaded = crate::list_accounts(&f.config).unwrap().pop().unwrap();
-    assert_eq!(reloaded.authorized_name.as_deref(), Some(next));
-    assert_eq!(reloaded.profile_id, profile_id);
+    assert_eq!(
+        reloaded.authorized_name.as_deref(),
+        Some("renamed@example.com")
+    );
+    assert_eq!(reloaded.profile_id, original.profile_id);
     assert_eq!(reloaded.profile_path, original_path);
     drop(holder.stdin.take());
     assert!(holder.wait().unwrap().success());
     let renamed = crate::rename_account(&f.config, &f.name, &f.name).unwrap();
     assert!(renamed.authorized_name.is_none());
-    assert_eq!(renamed.profile_id, profile_id);
-    assert!(crate::sync_authorization_name(
-        &f.config,
-        &f.name,
-        &profile_id,
-        "replacement@example.com",
-        next
-    )
-    .is_err());
+    assert_eq!(renamed.profile_id, original.profile_id);
 }
 
 #[test]
-fn authorization_label_rejects_conflicts_unconfirmed_email_and_stale_profile() {
+fn authorization_label_conflict_does_not_undo_the_saved_grant() {
     let f = Fixture::new();
-    let original = crate::read_account(&f.config, &f.name).unwrap();
-    let email = "next@example.com";
-    let sync = |key: &str| crate::sync_authorization_name(&f.config, &f.name, key, &f.name, email);
-    f.seed(now() + 864000);
-    assert!(sync(&original.profile_id).is_err());
-    fixture_auth(&f.home, email, now() + 864000, "changed");
-    assert!(sync("stale-profile").is_err());
+    let email = "replacement@example.com";
     let other = crate::create_account(&f.config, email).unwrap();
     crate::set_account_trashed(&f.config, email, true).unwrap();
+    let status = login_with(
+        &f.config,
+        &f.name,
+        &f.provider("replacement"),
+        &AtomicBool::new(false),
+        |_| Ok(None),
+    )
+    .unwrap();
     assert!(matches!(
-        sync(&original.profile_id),
-        Err(crate::CloakError::AccountExists(_))
+        status.authorization_name_update,
+        Some(AuthorizationNameUpdate::Conflict)
     ));
     assert!(crate::read_account(&f.config, &f.name)
         .unwrap()
@@ -762,7 +957,7 @@ fn delayed_success_callback_after_browser_close_is_accepted_within_grace() {
     let old = Credentials::read(&f.home).unwrap().unwrap().digest;
     let phases = std::cell::RefCell::new(Vec::new());
     let started = Instant::now();
-    let status = login_with_progress(
+    let status = test_login_with_progress(
         &f.config,
         &f.name,
         &f.provider("closed_delayed"),
@@ -791,7 +986,7 @@ fn delayed_success_callback_after_browser_close_is_accepted_within_grace() {
 #[test]
 fn credentials_written_after_success_callback_are_waited_for() {
     let f = Fixture::new();
-    let status = login_with_progress(
+    let status = test_login_with_progress(
         &f.config,
         &f.name,
         &f.provider("credentials_late"),
@@ -808,7 +1003,7 @@ fn credentials_written_after_success_callback_are_waited_for() {
 fn a_late_cancel_cannot_discard_an_already_confirmed_login() {
     let f = Fixture::new();
     let cancel = AtomicBool::new(false);
-    let status = login_with_progress(
+    let status = test_login_with_progress(
         &f.config,
         &f.name,
         &f.provider("success"),

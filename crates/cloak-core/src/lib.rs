@@ -13,9 +13,9 @@ pub use broker::{
 pub use broker_client::{
     broker_consume_quota_reset, broker_convert_json, broker_export_json,
     broker_import_cockpit_access, broker_import_json, broker_overview, broker_preview_json,
-    broker_push_account, broker_quota_snapshot, broker_refresh_account, broker_reset_identity,
-    broker_set_cpa, save_broker_connection, BrokerCockpitImportSummary, BrokerJsonImportSummary,
-    BrokerJsonTransferSummary, BrokerOverview,
+    broker_push_account, broker_push_account_for_profile, broker_quota_snapshot,
+    broker_refresh_account, broker_reset_identity, broker_set_cpa, save_broker_connection,
+    BrokerCockpitImportSummary, BrokerJsonImportSummary, BrokerJsonTransferSummary, BrokerOverview,
 };
 pub use broker_transfer::{
     convert_file as convert_broker_json_file, format_access_credentials,
@@ -24,10 +24,11 @@ pub use broker_transfer::{
 };
 mod auth;
 pub use auth::{
-    auth_status, login_account_auth, login_account_auth_with_cancellation,
-    login_account_auth_with_progress, refresh_account_auth, refresh_all_account_auth,
-    remove_account_auth, reset_account_auth, set_auth_authority, set_auth_auto_refresh,
-    AuthAuthority, AuthLoginProgress, AuthRefreshSummary, AuthState, AuthStatus,
+    auth_status, login_account_auth, login_account_auth_for_profile,
+    login_account_auth_with_cancellation, login_account_auth_with_progress, refresh_account_auth,
+    refresh_all_account_auth, remove_account_auth, reset_account_auth, set_auth_authority,
+    set_auth_auto_refresh, AuthAuthority, AuthLoginProgress, AuthRefreshSummary, AuthState,
+    AuthStatus, AuthorizationNameUpdate,
 };
 mod license;
 mod profile_metadata;
@@ -1031,68 +1032,51 @@ pub fn rename_account(config: &CloakConfig, old_name: &str, new_name: &str) -> R
     read_account(config, new_name)
 }
 
-/// Update only a verified email label. OAuth may leave Chromium using this
-/// directory; moving it would split the browser session from the environment.
-pub fn sync_authorization_name(
+fn looks_like_email(name: &str) -> bool {
+    name.split_once('@')
+        .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('@'))
+}
+
+/// Persist the label from a successful OAuth login, never rename the browser
+/// directory. The caller holds the workspace metadata lock; recheck the label
+/// so a rename while the OAuth page was open wins over this update.
+fn sync_authorization_name_locked(
     config: &CloakConfig,
-    name: &str,
-    profile_id: &str,
-    previous_email: &str,
+    account: &Account,
     email: &str,
-) -> Result<Account> {
-    validate_account_name(name)?;
+) -> Result<Option<String>> {
     validate_account_name(email)?;
-    let valid_email = |s: &str| {
-        s.split_once('@')
-            .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('@'))
-    };
-    if !valid_email(previous_email) || !valid_email(email) {
+    if !looks_like_email(email) {
         return Err(CloakError::InvalidAccountName);
     }
-    let auth = auth_status(config, name)?;
-    if !auth
-        .email
-        .as_deref()
-        .is_some_and(|current| current.eq_ignore_ascii_case(email))
+    let dir = &account.profile_path;
+    let mut metadata = profile_metadata::require_profile_owner(dir)?;
+    if metadata.profile_id != account.profile_id
+        || metadata.authorized_name != account.authorized_name
     {
-        return Err(CloakError::Auth("当前授权邮箱已变化，未改环境名称".into()));
+        return Err(CloakError::Auth("环境或名称已变化，保留当前名称".into()));
     }
-    let dir = config.profile_dir(name);
-    {
-        let _guard = profile_metadata::metadata_lock(config)?;
-        let mut metadata = profile_metadata::require_profile_owner(&dir)?;
-        let label = metadata.authorized_name.as_deref().unwrap_or(name);
-        if metadata.profile_id != profile_id
-            || !(label.eq_ignore_ascii_case(previous_email) || label.eq_ignore_ascii_case(email))
+    // Do not present this environment as another existing (including trashed)
+    // profile just because the provider authorized that email here as well.
+    for entry in fs::read_dir(&config.account_base)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(other) = name.to_str() else { continue };
+        if other == account.name
+            || validate_account_name(other).is_err()
+            || !entry.file_type()?.is_dir()
         {
-            return Err(CloakError::Auth("环境或名称已变化，保留当前名称".into()));
+            continue;
         }
-        if label != email {
-            // Two environments can have different grants. Do not silently
-            // label this one as another existing (including trashed) profile.
-            for entry in fs::read_dir(&config.account_base)? {
-                let entry = entry?;
-                let other = entry.file_name();
-                let Some(other) = other.to_str() else {
-                    continue;
-                };
-                if other == name
-                    || validate_account_name(other).is_err()
-                    || !entry.file_type()?.is_dir()
-                {
-                    continue;
-                }
-                if other.eq_ignore_ascii_case(email)
-                    || profile_metadata::stored_authorized_name_matches(&entry.path(), email)?
-                {
-                    return Err(CloakError::AccountExists(email.into()));
-                }
-            }
-            metadata.authorized_name = (name != email).then(|| email.to_owned());
-            profile_metadata::replace_profile_metadata_all(&dir, &metadata)?;
+        if other.eq_ignore_ascii_case(email)
+            || profile_metadata::stored_authorized_name_matches(&entry.path(), email)?
+        {
+            return Err(CloakError::AccountExists(email.into()));
         }
     }
-    read_account(config, name)
+    metadata.authorized_name = (account.name != email).then(|| email.to_owned());
+    profile_metadata::replace_profile_metadata_all(dir, &metadata)?;
+    Ok(metadata.authorized_name)
 }
 
 pub fn delete_account(config: &CloakConfig, name: &str) -> Result<()> {

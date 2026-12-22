@@ -5,7 +5,7 @@ use cloak_core::{
     broker_import_cockpit_access as core_broker_import_cockpit_access,
     broker_import_json as core_broker_import_json, broker_overview as core_broker_overview,
     broker_preview_json as core_broker_preview_json,
-    broker_push_account as core_broker_push_account,
+    broker_push_account_for_profile as core_broker_push_account,
     broker_quota_snapshot as core_broker_quota_snapshot,
     broker_refresh_account as core_broker_refresh_account,
     broker_reset_identity as core_broker_reset_identity, broker_set_cpa as core_broker_set_cpa,
@@ -16,7 +16,7 @@ use cloak_core::{
     import_workspace_with_cancellation as core_import_workspace, is_keyed_browser_binary,
     launch_account as core_launch_account, launch_chrome_web_store as core_launch_chrome_web_store,
     list_accounts as core_list_accounts, list_trashed_accounts as core_list_trashed_accounts,
-    login_account_auth_with_progress as core_login_account_auth,
+    login_account_auth_for_profile as core_login_account_auth,
     permanently_delete_account as core_permanently_delete_account,
     preview_workspace_import_with_cancellation as core_preview_workspace_import,
     refresh_account_auth as core_refresh_account_auth,
@@ -768,20 +768,6 @@ async fn close_account_browser_and_rename(
 }
 
 #[tauri::command]
-async fn sync_authorization_name(
-    name: String,
-    profile_id: String,
-    previous_email: String,
-    email: String,
-) -> Result<Account, String> {
-    run_blocking(move || {
-        cloak_core::sync_authorization_name(&config()?, &name, &profile_id, &previous_email, &email)
-            .map_err(|err| err.to_string())
-    })
-    .await
-}
-
-#[tauri::command]
 async fn delete_account(name: String) -> Result<(), String> {
     run_blocking(move || core_delete_account(&config()?, &name).map_err(|err| err.to_string()))
         .await
@@ -877,9 +863,15 @@ async fn save_broker_connection(
 }
 
 #[tauri::command]
-async fn broker_push_account(name: String) -> Result<BrokerMetadata, String> {
-    run_blocking(move || core_broker_push_account(&config()?, &name).map_err(|err| err.to_string()))
-        .await
+async fn broker_push_account(
+    name: String,
+    profile_id: Option<String>,
+) -> Result<BrokerMetadata, String> {
+    run_blocking(move || {
+        core_broker_push_account(&config()?, &name, profile_id.as_deref())
+            .map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -944,9 +936,12 @@ async fn broker_set_cpa(profile_id: String, enabled: bool) -> Result<BrokerMetad
 }
 
 #[tauri::command]
-async fn broker_reset_identity(name: String) -> Result<BrokerIdentityResetSummary, String> {
+async fn broker_reset_identity(
+    name: String,
+    profile_id: String,
+) -> Result<BrokerIdentityResetSummary, String> {
     run_blocking(move || {
-        core_broker_reset_identity(&config()?, &name).map_err(|err| err.to_string())
+        core_broker_reset_identity(&config()?, &name, &profile_id).map_err(|err| err.to_string())
     })
     .await
 }
@@ -1093,6 +1088,7 @@ async fn refresh_account_auth(name: String) -> Result<AuthStatus, String> {
 async fn login_account_auth(
     app: tauri::AppHandle,
     name: String,
+    profile_id: Option<String>,
     registry: State<'_, AuthCancellationRegistry>,
 ) -> Result<AuthStatus, String> {
     let flag = registry.begin(&name)?;
@@ -1100,9 +1096,16 @@ async fn login_account_auth(
     let worker_registry = registry.inner().clone();
     let result = run_blocking(move || {
         let options = interactive_launch_options(app, &worker_name);
-        core_login_account_auth(&config()?, &worker_name, &options, &flag, |phase| {
-            worker_registry.progress(&worker_name, phase);
-        })
+        core_login_account_auth(
+            &config()?,
+            &worker_name,
+            profile_id.as_deref(),
+            &options,
+            &flag,
+            |phase| {
+                worker_registry.progress(&worker_name, phase);
+            },
+        )
         .map_err(|err| err.to_string())
     })
     .await;
@@ -1553,7 +1556,6 @@ pub fn run() {
             create_account,
             rename_account,
             close_account_browser_and_rename,
-            sync_authorization_name,
             delete_account,
             permanently_delete_account,
             restore_account,

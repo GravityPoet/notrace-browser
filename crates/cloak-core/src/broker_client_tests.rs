@@ -111,6 +111,22 @@ fn import_url(link: &str) -> String {
 }
 
 #[test]
+fn identity_reset_rejects_a_stale_profile_without_detaching_its_grant() {
+    let (_dir, config, fixture) = broker_fixture(vec![]);
+    let profile = crate::create_account(&config, "identity-fixture").unwrap();
+    let stale_profile_id = "ntp_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let error = broker_reset_identity(&config, &profile.name, stale_profile_id).unwrap_err();
+    assert!(error.to_string().contains("环境已变化"));
+    assert!(fixture.join().unwrap().is_empty());
+    assert_eq!(
+        crate::read_account(&config, &profile.name)
+            .unwrap()
+            .profile_id,
+        profile.profile_id
+    );
+}
+
+#[test]
 fn quota_reset_client_posts_metadata_only_once_and_returns_no_credentials() {
     let (_dir, config, provider) = broker_fixture(vec![(200, json!({"outcome":"reset"}))]);
     let result = broker_consume_quota_reset(

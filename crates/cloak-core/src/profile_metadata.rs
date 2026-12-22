@@ -25,7 +25,7 @@ pub struct ProfileMetadata {
     pub owner: String,
     pub profile_id: String,
     pub serial: u64,
-    /// User-facing email after an explicit identity switch. Never a storage key.
+    /// User-facing email from a successful OAuth login. Never a storage key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authorized_name: Option<String>,
     pub identity_schema_version: u32,

@@ -7097,11 +7097,15 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
     mockBrokerAccounts.set(requestedName, metadata);
     return metadata as T;
   }
-  if (command === "sync_authorization_name") {
+  if (command === "login_account_auth") {
     const account = accounts.find(account => account.name === requestedName) ?? accounts[0];
-    const email = String(args?.email ?? account.name);
-    mockAuthorizedNames.set(account.name, email);
-    return { ...account, authorized_name: email, name: account.name } as T;
+    const email = account.name;
+    const changed = Boolean(account.authorized_name && account.authorized_name !== email);
+    if (changed) mockAuthorizedNames.delete(account.name);
+    return {
+      account: account.name, state: "connected", email, plan_type: "plus", authority: "no_trace",
+      authorization_name_update: changed ? { kind: "updated", profile_id: account.profile_id, authorized_name: null } : undefined,
+    } as T;
   }
   if (command === "broker_reset_identity") {
     const account = accounts.find(account => account.name === requestedName) ?? accounts[0];

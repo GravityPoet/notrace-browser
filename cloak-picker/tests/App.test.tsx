@@ -1024,7 +1024,7 @@ describe("Cloak Picker dialog regressions", () => {
     await click(buttonWithText("切换授权账号"));
     await click(buttonWithText("确认清理并重新授权"));
     await click(accountRow(second.name));
-    await act(async () => { await vi.waitFor(() => expect(mockCommandCountForTest("sync_authorization_name")).toBe(1), { timeout: 2000 }); });
+    await act(async () => { await vi.waitFor(() => expect(mockCommandCountForTest("broker_push_account")).toBe(1), { timeout: 2000 }); });
     await settle(200);
     expect(accountRow(first.name).dataset.accountName).toBe(first.name);
     expect(document.querySelector(".accountNameHeading")?.textContent).toBe(second.name);

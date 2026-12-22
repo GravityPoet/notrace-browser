@@ -910,7 +910,11 @@ const NATIVE_E2E_DRIVER: &str = r#"
     }
     // A separate disposable account delivers synthetic OAuth success 4.2
     // seconds after its real native window closes.
-    const successAccount = 'native-e2e-auth-success-account';
+    const successAccount = 'native-e2e-work-profile';
+    const testDomain = ['example', 'test'].join('.');
+    const firstOAuthEmail = `native-e2e-auth-confirmed@${testDomain}`;
+    const renamedOAuthEmail = `native-e2e-auth-renamed@${testDomain}`;
+    const switchedOAuthEmail = `native-e2e-auth-switched@${testDomain}`;
     setter.call(search, successAccount);
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await waitFor(() => pane.querySelector('h1')?.textContent === successAccount, '延迟成功账号被选中');
@@ -946,10 +950,26 @@ const NATIVE_E2E_DRIVER: &str = r#"
       throw new Error(`${error.message}; current=${successAuthorize()?.textContent}; alert=${alerts}`);
     }
     const localAuth = await invoke('auth_status', { name: successAccount });
-    if (localAuth.state !== 'connected' || localAuth.authority !== 'broker' || localAuth.email !== successAccount || await invoke('active_account_auth')) throw new Error('延迟成功凭证未保留或授权仍忙碌');
+    if (localAuth.state !== 'connected' || localAuth.authority !== 'broker' || localAuth.email !== firstOAuthEmail || await invoke('active_account_auth')) throw new Error('延迟成功凭证未保留或授权仍忙碌');
     if (pane.querySelector('[role="alert"]')?.textContent.includes('授权浏览器已关闭')) throw new Error('成功后仍显示关闭错误');
     const metadata = await invoke('broker_overview');
-    if (!metadata.accounts.some(row => row.name === successAccount && row.remote?.email === successAccount)) throw new Error('关闭后的成功凭证未到达 Broker');
+    const firstGrant = metadata.accounts.find(row => row.name === successAccount)?.remote;
+    if (firstGrant?.email !== firstOAuthEmail || firstGrant.cpa_enabled) throw new Error('关闭后的成功凭证未到达 Broker，或被错误同步到 CPA');
+    const initialProfile = (await invoke('list_accounts')).find(row => row.name === successAccount);
+    if (initialProfile?.authorized_name !== firstOAuthEmail) throw new Error('自定义环境首授权邮箱未落盘');
+    const expectOAuthLabel = async (email, accountId) => {
+      await waitFor(() => pane.querySelector('h1')?.textContent === email && successAuthorize()?.textContent.trim() === '重新授权' && !successAuthorize().disabled, '标题跟随已完成的授权');
+      const profile = (await invoke('list_accounts')).find(row => row.name === successAccount);
+      const status = await invoke('auth_status', { name: successAccount });
+      const broker = (await invoke('broker_overview')).accounts.find(row => row.profile_id === initialProfile.profile_id)?.remote;
+      const sidebar = document.querySelector(`.accountRow[data-account-name="${successAccount}"]`);
+      if (profile?.authorized_name !== email || profile.profile_id !== initialProfile.profile_id
+          || profile.serial !== initialProfile.serial || profile.profile_path !== initialProfile.profile_path
+          || status.email !== email || status.authority !== 'broker' || broker?.email !== email || broker.account_id !== accountId
+          || broker.cpa_enabled || !sidebar?.textContent.includes(email)) throw new Error('文件、Broker、标题与侧栏的授权名称不一致');
+    };
+    await expectOAuthLabel(firstOAuthEmail, 'synthetic-account');
+    checks.push('native-auth-first-login-replaces-custom-name-with-email');
     document.querySelector('#workbench-account-tab').click();
     await waitFor(() => !document.querySelector('#workbench-details').hidden, '成功后切换账号资料');
     document.querySelector('#workbench-broker-tab').click();
@@ -957,6 +977,26 @@ const NATIVE_E2E_DRIVER: &str = r#"
     checks.push('native-auth-success-after-browser-close-retained');
     setter.call(search, '');
     search.dispatchEvent(new Event('input', { bubbles: true }));
+    // Keep the original environment running through both operations. A new
+    // provider email with the same account ID must not trigger reset.
+    const startedAgain = await invoke('launch_account', { name: successAccount });
+    const launchDeadline = Date.now() + 5000;
+    while (!(await invoke('account_is_running', { name: successAccount })) && Date.now() < launchDeadline) await sleep(100);
+    if (!(await invoke('account_is_running', { name: successAccount }))) throw new Error(`切换前浏览器未运行，launch pid=${startedAgain.pid}`);
+    (await waitFor(() => successAuthorize() && !successAuthorize().disabled ? successAuthorize() : null, '重新授权可用')).click();
+    await expectOAuthLabel(renamedOAuthEmail, 'synthetic-account');
+    if (document.querySelector('[aria-label="确认切换授权账号"]')) throw new Error('同一账号换邮箱不应要求清理');
+    checks.push('native-auth-same-account-email-change');
+    pane.querySelector('.workbenchPrimaryActions [aria-label="更多授权操作"]').click();
+    (await waitFor(() => Array.from(document.querySelectorAll('[role="menuitem"]')).find(button => button.textContent.trim() === '切换授权账号' && !button.disabled), '显示切换授权账号')).click();
+    const confirmationBox = await waitFor(() => pane.querySelector('[aria-label="确认切换授权账号"]'), '确认切换授权');
+    if (!confirmationBox.textContent.includes('无需关闭浏览器')) throw new Error('切换仍要求手动关窗');
+    if ((await invoke('auth_status', { name: successAccount })).email !== renamedOAuthEmail) throw new Error('未确认时修改了授权');
+    (await waitFor(() => Array.from(confirmationBox.querySelectorAll('button')).find(button => button.textContent.trim() === '确认清理并重新授权' && !button.disabled), '确认按钮可用')).click();
+    await expectOAuthLabel(switchedOAuthEmail, 'synthetic-replacement');
+    if (!(await invoke('account_is_running', { name: successAccount })) || (await invoke('browser_process_status')).browser_count !== 1) throw new Error('授权切换关闭了浏览器或打开了另一个进程');
+    checks.push('native-auth-switch-without-closing-browser');
+    if ((await invoke('force_close_all_browsers')).remaining !== 0) throw new Error('新授权测试的临时窗口未退出');
     document.querySelector('#cloak-account-active-tab').click();
     const deleteAccountMenu = async () => {
       const row = await waitFor(() => document.querySelector('.accountRow[data-account-name="native-e2e-account"]'), '删除测试账号行');

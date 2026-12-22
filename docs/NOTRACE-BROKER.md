@@ -293,18 +293,24 @@ not require a failed OAuth attempt to reveal the action. The action calls
 `POST /v1/admin/accounts/<key>/reset`. The Broker
 archives the encrypted grant and matching access-only CPA projections under
 private recovery directories, then the desktop moves its local grant and
-policy into its protected recovery directory. The browser profile, immutable
-profile ID, proxy and notes remain available for the new login. After success,
-a display name that matched the old authorized email follows the new email if
-available; a custom name and the profile's storage directory stay unchanged.
+policy into its protected recovery directory. This does not close the browser
+or clear cookies. When the environment's Chromium is already running, Picker
+opens the OAuth page in a tab of that same profile; choose the account in the
+OAuth page. If login is cancelled after confirmation, the old grant stays
+archived, and the new login can be retried without clearing it again.
 The reset refuses a matching CPA file that still contains a `refresh_token`,
 including nested CPA token shapes, because that file belongs to an external
 refresh authority and requires an explicit operator migration.
 
-OAuth identity comparison uses the provider `account_id` as the primary stable
-identity and falls back to email only when one side does not provide an account
-ID. This allows a provider-side email change without forcing an identity reset;
-a different account ID still requires the explicit switch confirmation.
+An environment without a local or Broker grant binds the identity confirmed
+by its first successful OAuth login, not the directory name. For a bound
+environment, the provider `account_id` is the stable identity; changing the
+provider email does not require a reset, while a different account ID does.
+After a successful login (first, repeat, or switch), the environment's display
+name updates to the verified authorized email, including when the previous
+name was custom. A name already used by another environment is not taken; the
+profile ID, storage directory, proxy, notes and browser environment remain
+unchanged. CPA synchronization remains explicit.
 
 ### CPA file ACL compatibility
 

@@ -1277,6 +1277,16 @@ pub fn push_local_grant(
     endpoint: &str,
     admin_key: &str,
 ) -> crate::Result<BrokerMetadata> {
+    push_local_grant_for_profile(config, name, None, endpoint, admin_key)
+}
+
+pub(crate) fn push_local_grant_for_profile(
+    config: &crate::CloakConfig,
+    name: &str,
+    expected_profile_id: Option<&str>,
+    endpoint: &str,
+    admin_key: &str,
+) -> crate::Result<BrokerMetadata> {
     let parsed = url::Url::parse(endpoint)
         .map_err(|_| crate::CloakError::Auth("Broker 地址无效".to_string()))?;
     let host = parsed.host_str().unwrap_or_default();
@@ -1313,7 +1323,7 @@ pub fn push_local_grant(
             "Broker 连接或管理密钥无效".to_string(),
         ));
     }
-    crate::auth::with_broker_handoff(config, name, |profile_id, body| {
+    crate::auth::with_broker_handoff(config, name, expected_profile_id, |profile_id, body| {
         let key = utf8_percent_encode(profile_id, PATH_SEGMENT_ENCODE_SET);
         let target = format!(
             "{}/v1/admin/accounts/{key}/grant",
@@ -1344,15 +1354,9 @@ pub fn push_local_grant(
                 _ => "Broker 导入授权失败".to_string(),
             }));
         }
-        let metadata: BrokerMetadata = response
+        response
             .json()
-            .map_err(|_| crate::CloakError::Auth("Broker 返回的数据无效".to_string()))?;
-        if metadata.key != profile_id {
-            return Err(crate::CloakError::Auth(
-                "Broker 返回了错误的授权链".to_string(),
-            ));
-        }
-        Ok(metadata)
+            .map_err(|_| crate::CloakError::Auth("Broker 返回的数据无效".to_string()))
     })
 }
 

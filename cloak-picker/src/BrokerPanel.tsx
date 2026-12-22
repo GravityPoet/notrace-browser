@@ -374,30 +374,44 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
   async function browserLogin(row: BrokerRow) {
     if (browserBusy) throw new Error("浏览器正在启动或关闭，请稍后再授权");
     setLogin({ name: row.name, phase: "preparing", cancelling: false });
-    const status = await call<AuthStatus>("login_account_auth", { name: row.name });
-    if (mounted.current) setLogin({ name: row.name, phase: "handoff", cancelling: false });
-    return status;
+    const status = await call<AuthStatus>("login_account_auth", { name: row.name, profileId: row.profile_id });
+    const update = status?.authorization_name_update;
+    if (mounted.current && update?.kind === "updated" && update.profile_id === row.profile_id) {
+      acceptOverviewLabel({ name: row.name, profile_id: update.profile_id, authorized_name: update.authorized_name });
+    }
+    const warning = update?.kind === "conflict" ? "；该邮箱已被其他环境使用，保留当前名称"
+      : update?.kind === "not_saved" ? "；环境名称未更新，请重新读取账号列表" : "";
+    return warning;
   }
-  async function manage(row: BrokerRow) {
+  function acceptOverviewLabel(label: AuthorizationLabel) {
+    const snapshot = overviewRef.current;
+    if (snapshot) acceptOverview({ ...snapshot, accounts: snapshot.accounts.map(current =>
+      current.profile_id === label.profile_id && current.name === label.name ? { ...current, ...label } : current) });
+    onAuthorizationNameSynced?.(label);
+  }
+  async function completeAuthorization(row: BrokerRow, logIn: boolean, pushToBroker: boolean, message: string) {
+    const warning = logIn ? await browserLogin(row) : "";
     try {
-      if (row.local.state === "missing" || row.local.state === "reauth_required") await browserLogin(row);
-      await call("broker_push_account", { name: row.name });
-      await read();
-      if (mounted.current) setMessage("授权已交给 Broker；本机已停止刷新这条授权链");
+      if (pushToBroker) {
+        if (logIn && mounted.current) setLogin({ name: row.name, phase: "handoff", cancelling: false });
+        await call("broker_push_account", { name: row.name, profileId: row.profile_id });
+      }
     } catch (caught) {
-      if (isIdentityMismatchMessage(String(caught)) && mounted.current) setIdentityResetTarget(row.profile_id);
+      try { await read(); } catch { /* Preserve the original handoff error. */ }
       throw caught;
     }
+    if (mounted.current) {
+      setIdentityResetTarget(current => current === row.profile_id ? null : current);
+      setCpaAction(current => current?.profileId === row.profile_id ? null : current);
+      setMessage(message + warning);
+    }
+    try { await read(); } catch { /* Status readback does not undo a saved authorization. */ }
   }
-  async function reauthorize(row: BrokerRow) {
+  async function authorize(row: BrokerRow, reauthorize: boolean) {
     try {
-      await browserLogin(row);
-      await call("broker_push_account", { name: row.name });
-      await read();
-      if (mounted.current) {
-        setCpaAction(current => current?.profileId === row.profile_id ? null : current);
-        setMessage("重新授权成功，新凭据已保存；请点击“同步到 CPA”更新凭据");
-      }
+      await completeAuthorization(row, reauthorize || row.local.state === "missing", true, reauthorize
+        ? "重新授权成功，新凭据已保存；请点击“同步到 CPA”更新凭据"
+        : "授权已交给 Broker；本机已停止刷新这条授权链");
     } catch (caught) {
       // A normal reauthorization may discover that the OAuth page used a
       // different account. Keep the old grant intact and immediately expose
@@ -408,56 +422,32 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     }
   }
   async function resetIdentityAndReauthorize(row: BrokerRow) {
+    // An overview started before confirmation can still contain the old grant.
+    await pendingRead.current?.catch(() => {});
     const shouldPushToBroker = Boolean(row.remote || brokerConnected);
-    const running = await call<boolean>("account_is_running", { name: row.name });
-    if (running) {
-      throw new Error("账号正在运行，请先关闭浏览器窗口后再切换授权账号");
-    }
-    const result = await call<{ old_email: string; cpa_archived_files: number }>("broker_reset_identity", { name: row.name });
-    const oldAuthorizationEmail = result.old_email || row.remote?.email || row.local.email;
-    try { await read(); } catch { /* The reset already completed; continue the requested login. */ }
+    await call("broker_reset_identity", { name: row.name, profileId: row.profile_id });
     if (mounted.current) {
-      setMessage(result.old_email
-        ? `旧授权 ${result.old_email} 已归档，正在打开新的授权页面…`
-        : "旧授权已清理，正在打开新的授权页面…");
+      const snapshot = overviewRef.current;
+      if (snapshot) acceptOverview({ ...snapshot, accounts: snapshot.accounts.map(current => current.profile_id !== row.profile_id ? current : {
+        ...current, remote: null, local: { account: current.name, state: "missing", email: null, plan_type: null, expires_at: null,
+          last_refresh_at: null, auto_refresh: false, next_retry_at: null, authority: "no_trace", message: null },
+      }) });
+      setIdentityResetTarget(current => current === row.profile_id ? null : current);
+      setQuotaByProfile(current => { const next = { ...current }; delete next[row.profile_id]; return next; });
+      setQuotaErrors(current => { const next = { ...current }; delete next[row.profile_id]; return next; });
+      const quotaKey = `${snapshot?.endpoint}:${row.profile_id}:`;
+      for (const key of quotaAttempted.current) if (key.startsWith(quotaKey)) quotaAttempted.current.delete(key);
+      setCockpitDeliveries(current => { const next = { ...current }; delete next[row.profile_id]; return next; });
+      setMessage("旧授权已解除，正在打开授权页。请在授权页选择要绑定的账号。");
     }
-    const loginStatus = await browserLogin(row);
-    let newAuthorizationEmail = loginStatus?.email ?? "";
-    if (shouldPushToBroker) {
-      try {
-        const metadata = await call<BrokerMetadata>("broker_push_account", { name: row.name });
-        newAuthorizationEmail = metadata.email;
-      } catch (caught) {
-        try { await read(); } catch { /* Keep the original handoff failure visible. */ }
-        throw caught;
-      }
+    try {
+      await completeAuthorization(row, true, shouldPushToBroker, shouldPushToBroker
+        ? "新的授权账号已接入 Broker，请按需同步到 CPA" : "新的授权账号已保存");
+    } catch (caught) {
+      if (mounted.current) setMessage("旧授权已解除，新授权未完成；可再次点击“授权”，无需再次清理。");
+      try { await read(); } catch { /* Keep the failed login visible. */ }
+      throw caught;
     }
-
-    let outcome = shouldPushToBroker ? "新的授权账号已接入 Broker，请按需同步到 CPA" : "新的授权账号已保存";
-    if (oldAuthorizationEmail && newAuthorizationEmail
-      && accountDisplayName(row).toLowerCase() === oldAuthorizationEmail.toLowerCase()
-      && accountDisplayName(row) !== newAuthorizationEmail) {
-      try {
-        const synced = await call<AuthorizationLabel>("sync_authorization_name", {
-          name: row.name,
-          profileId: row.profile_id,
-          previousEmail: oldAuthorizationEmail,
-          email: newAuthorizationEmail,
-        });
-        if (mounted.current) onAuthorizationNameSynced?.(synced);
-        outcome = `已切换到 ${accountDisplayName(synced)}${shouldPushToBroker ? "，并接入 Broker；请按需同步到 CPA" : ""}`;
-      } catch (caught) {
-        // Authorization has already succeeded. Keep it intact and report the
-        // naming conflict separately instead of presenting the switch as a
-        // failed authorization or attempting to overwrite another profile.
-        outcome = `新的授权账号已保存，但环境名称未同步：${String(caught).replace(/^Error:\s*/, "")}`;
-      }
-    }
-    if (mounted.current) {
-      setIdentityResetTarget(null);
-      setMessage(outcome);
-    }
-    try { await read(); } catch { /* A failed overview read does not undo a completed authorization. */ }
   }
   async function updateCpa(row: BrokerRow, enabled: boolean) {
     // A second click is a retry after the row recorded a consumer error. Clear
@@ -501,7 +491,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     try {
       const snapshot = await call<CodexQuotaSnapshot>("broker_quota_snapshot", { profileId: row.profile_id });
       const latest = overviewRef.current?.accounts.find(account => account.profile_id === row.profile_id)?.remote;
-      if (overviewRef.current?.endpoint !== endpointAtStart || latest?.generation !== remote.generation) return;
+      if (overviewRef.current?.endpoint !== endpointAtStart || latest?.generation !== remote.generation || latest.account_id !== remote.account_id || latest.email !== remote.email) return;
       if (latest?.error === "reauth_required" || latest?.error === "recovery_required") return;
       if (snapshot.account_id !== remote.account_id || snapshot.email.toLowerCase() !== remote.email.toLowerCase()
         || snapshot.generation !== remote.generation || !Array.isArray(snapshot.windows)) {
@@ -510,7 +500,8 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
       if (mounted.current) setQuotaByProfile(current => ({ ...current, [row.profile_id]: snapshot }));
       return true;
     } catch (caught) {
-      if (mounted.current && overviewRef.current?.endpoint === endpointAtStart) {
+      const latest = overviewRef.current?.accounts.find(account => account.profile_id === row.profile_id)?.remote;
+      if (mounted.current && overviewRef.current?.endpoint === endpointAtStart && latest?.generation === remote.generation && latest.account_id === remote.account_id && latest.email === remote.email) {
         setQuotaErrors(current => ({ ...current, [row.profile_id]: String(caught) }));
       }
     } finally {
@@ -708,7 +699,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
     const authorization = <button className={compact ? `authorizationButton${row.remote && !historical ? " authorizationButton-secondary" : ""}` : workbench && (!row.remote || historical) ? "primaryButton" : "secondaryButton"}
       type="button" disabled={disabled || !brokerConnected || browserBusy}
       title={!brokerConnected ? "请先连接续期服务" : browserBusy ? "浏览器操作完成后可授权" : reconnect ? `重新授权 ${accountDisplayName(row)}` : `为 ${accountDisplayName(row)} 授权并启用自动续期`}
-      onClick={() => void run(row.profile_id, () => reconnect ? reauthorize(row) : manage(row))}>
+      onClick={() => void run(row.profile_id, () => authorize(row, reconnect))}>
       {rowBusy ? <Loader2 className="spin" size={compact ? 16 : 14} /> : <KeyRound size={compact ? 16 : 14} />}{rowBusy ? "授权处理中…" : compact ? label : fullLabel}
     </button>;
     const switchAuthorization = canSwitchAuthorization ? <span className="authorizationMenuWrap" onClick={event => event.stopPropagation()}>
@@ -897,7 +888,7 @@ export function BrokerPanel({ call = nativeCall, onBusyChange, embedded = false,
           </> : !headerOwnsAuthorization && authorizationAction(row)}</div>
         </div>
         {identityResetTarget === row.profile_id && <div className="brokerQuotaResetConfirm" role="group" aria-label="确认切换授权账号">
-          <p>当前授权：{remote?.email ?? row.local.email ?? "身份待确认"}。将保留浏览器环境、代理和备注。以旧邮箱命名的环境会在授权成功后显示新邮箱，自定义名称不变。本机/Broker 的旧授权和 CPA 的 access-only 文件会归档。请先关闭此环境的浏览器窗口，再确认并选择新的 OAuth 账号。</p>
+          <p>当前授权：{remote?.email ?? row.local.email ?? "身份待确认"}。确认后会归档此环境的旧授权及其 CPA 托管凭据，再打开授权页。无需关闭浏览器，不清除 Cookies；请在授权页选择新账号。授权成功后，环境名称统一更新为新授权邮箱；如有重名则保留当前名称。代理、备注和浏览器环境不变。</p>
           <button type="button" className="secondaryButton" disabled={disabled} onClick={() => setIdentityResetTarget(null)}>取消</button>
           <button type="button" className="primaryButton" disabled={disabled || browserBusy || (!brokerConnected && Boolean(row.remote))} onClick={() => void run(row.profile_id, () => resetIdentityAndReauthorize(row))}>{busy === row.profile_id ? <Loader2 className="spin" size={14} /> : <KeyRound size={14} />}{busy === row.profile_id ? "正在切换…" : "确认清理并重新授权"}</button>
         </div>}

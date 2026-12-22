@@ -91,6 +91,21 @@ pub struct AuthStatus {
     pub authority: AuthAuthority,
     pub next_retry_at: Option<u64>,
     pub message: Option<String>,
+    /// Only present in the result of an interactive login that changed (or
+    /// tried to change) the environment's display name; not an identity key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_name_update: Option<AuthorizationNameUpdate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AuthorizationNameUpdate {
+    Updated {
+        profile_id: String,
+        authorized_name: Option<String>,
+    },
+    Conflict,
+    NotSaved,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -172,12 +187,6 @@ struct AuthPolicy {
     #[serde(default)]
     authority: AuthAuthority,
     enabled: bool,
-    /// Set only after the user explicitly detached this environment from its
-    /// previous OAuth identity. While set, the next login may bind any new
-    /// ChatGPT identity instead of treating an email-shaped environment name
-    /// as an immutable identity claim.
-    #[serde(default)]
-    identity_detached: bool,
     last_refresh_at: Option<u64>,
     next_retry_at: Option<u64>,
     failures: u32,
@@ -196,6 +205,15 @@ struct Credentials {
     account_id: Option<String>,
 }
 impl Credentials {
+    fn check_identity(&self, account_id: Option<&str>, email: Option<&str>) -> AuthResult<()> {
+        ensure_identity(
+            account_id,
+            email,
+            self.account_id.as_deref(),
+            self.email.as_deref(),
+        )
+    }
+
     fn read(home: &Path) -> AuthResult<Option<Self>> {
         let path = home.join("auth.json");
         reject_symlink(&path).map_err(|_| Failure::Credentials)?;
@@ -239,11 +257,10 @@ impl Credentials {
             .and_then(Value::as_str)
             .and_then(|v| jwt_claims(v).ok())
             .unwrap_or(Value::Null);
-        let email = claims
-            .pointer("/https:~1~1api.openai.com~1profile/email")
-            .and_then(Value::as_str)
-            .or_else(|| identity.get("email").and_then(Value::as_str))
-            .map(ToOwned::to_owned);
+        // Match Broker's identity metadata: the ID token is the primary
+        // identity claim; the access token is a fallback.
+        let email =
+            crate::broker::claim_email(&identity).or_else(|| crate::broker::claim_email(&claims));
         let plan_type = claims
             .pointer("/https:~1~1api.openai.com~1auth/chatgpt_plan_type")
             .and_then(Value::as_str)
@@ -254,10 +271,13 @@ impl Credentials {
         let subscription_active_start = claim_subscription_active_start(&claims)
             .or_else(|| claim_subscription_active_start(&identity))
             .or_else(|| claim_subscription_active_start(&root));
-        let account_id = root
-            .pointer("/tokens/account_id")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
+        let account_id = crate::broker::claim_account(&claims)
+            .or_else(|| crate::broker::claim_account(&identity))
+            .or_else(|| {
+                root.pointer("/tokens/account_id")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            });
         let mut hash = Sha256::new();
         hash.update(access.as_bytes());
         hash.update([0]);
@@ -304,9 +324,25 @@ fn reject_symlink(path: &Path) -> Result<()> {
     }
 }
 fn auth_home(config: &CloakConfig, name: &str, create: bool) -> Result<PathBuf> {
+    auth_profile_and_home(config, name, create).map(|(_, home)| home)
+}
+
+fn auth_profile_and_home(
+    config: &CloakConfig,
+    name: &str,
+    create: bool,
+) -> Result<(crate::Account, PathBuf)> {
     reject_symlink(&config.account_base)?;
     reject_symlink(&config.profile_dir(name))?;
     let account = read_account(config, name)?;
+    let home = auth_home_for_profile(config, &account, create)?;
+    Ok((account, home))
+}
+fn auth_home_for_profile(
+    config: &CloakConfig,
+    account: &crate::Account,
+    create: bool,
+) -> Result<PathBuf> {
     if !account
         .profile_id
         .bytes()
@@ -321,7 +357,7 @@ fn auth_home(config: &CloakConfig, name: &str, create: bool) -> Result<PathBuf> 
         .parent()
         .unwrap_or(&config.account_base)
         .join(ROOT_NAME);
-    let home = root.join(account.profile_id);
+    let home = root.join(&account.profile_id);
     for path in [&root, &home] {
         reject_symlink(path)?;
         if create {
@@ -390,7 +426,6 @@ fn successful_policy(home: &Path, enable: bool) -> Result<()> {
     let mut p = policy(home)?;
     if enable {
         p.enabled = true;
-        p.identity_detached = false;
     }
     p.last_refresh_at = Some(now());
     p.error = None;
@@ -462,6 +497,7 @@ fn status_at(home: &Path, name: &str) -> Result<AuthStatus> {
         authority: p.authority,
         next_retry_at: p.next_retry_at,
         message,
+        authorization_name_update: None,
     })
 }
 pub fn set_auth_auto_refresh(
@@ -543,7 +579,6 @@ pub(crate) fn with_imported_broker_handoff<T>(
     p.enabled = false;
     save_policy(&home, &p)?;
     let result = send()?;
-    p.identity_detached = false;
     p.next_retry_at = None;
     p.error = None;
     p.failures = 0;
@@ -590,8 +625,18 @@ pub fn remove_account_auth(config: &CloakConfig, name: &str) -> Result<()> {
 /// The encrypted local grant and its policy move into a private recovery
 /// directory so a cancelled identity switch does not destroy the old grant.
 pub fn reset_account_auth(config: &CloakConfig, name: &str) -> Result<AuthStatus> {
-    let home = auth_home(config, name, false)?;
-    let root = home
+    reset_account_auth_with(config, name, |_| Ok(())).map(|(status, ())| status)
+}
+
+/// Acquire the same locks as interactive login before the caller may detach
+/// the Broker grant. A busy local login/refresh must not archive anything.
+pub(crate) fn reset_account_auth_with<T>(
+    config: &CloakConfig,
+    name: &str,
+    before_detach: impl FnOnce(&crate::Account) -> Result<T>,
+) -> Result<(AuthStatus, T)> {
+    let (profile, initial_home) = auth_profile_and_home(config, name, false)?;
+    let root = initial_home
         .parent()
         .ok_or_else(|| CloakError::Auth("授权目录层级无效".into()))?;
     reject_symlink(root)?;
@@ -600,6 +645,7 @@ pub fn reset_account_auth(config: &CloakConfig, name: &str) -> Result<AuthStatus
         crate::secure_dir(root)?;
     }
     let _login_lock = lock(&root.join(".login.lock"))?;
+    let home = auth_home_for_profile(config, &profile, false)?;
     let _operation_lock = home
         .exists()
         .then(|| lock(&home.join(".operation.lock")))
@@ -608,73 +654,54 @@ pub fn reset_account_auth(config: &CloakConfig, name: &str) -> Result<AuthStatus
     reject_symlink(&recovery)?;
     fs::create_dir_all(&recovery)?;
     crate::secure_dir(&recovery)?;
-    let profile_id = read_account(config, name)?.profile_id;
+    let profile_id = &profile.profile_id;
     let mut destination = recovery.join(format!("{}-{}", profile_id, now()));
     let mut suffix = 0u32;
     while destination.exists() {
         suffix = suffix.saturating_add(1);
         destination = recovery.join(format!("{}-{}-{}", profile_id, now(), suffix));
     }
+    let metadata_guard = crate::profile_metadata::metadata_lock(config)?;
+    if crate::profile_metadata::require_profile_owner(&profile.profile_path)?.profile_id
+        != profile.profile_id
+    {
+        return Err(CloakError::Auth("环境已变化，未清理授权".into()));
+    }
+    let result = before_detach(&profile)?;
     if home.exists() {
         fs::rename(&home, &destination)?;
         crate::sync_directory(root)?;
         crate::sync_directory(&recovery)?;
     }
-    // Keep an explicit detached marker in the fresh auth home. This lets the
-    // next login choose a different email even when the environment name is
-    // itself an old email address, while ordinary first-time login remains
-    // bound by the existing name check.
-    let fresh_home = auth_home(config, name, true)?;
-    let mut detached = policy(&fresh_home)?;
-    detached.identity_detached = true;
-    detached.authority = AuthAuthority::NoTrace;
-    detached.enabled = false;
-    detached.error = None;
-    detached.failures = 0;
-    detached.next_retry_at = None;
-    save_policy(&fresh_home, &detached)?;
-    status_at(&fresh_home, name)
+    let fresh_home = auth_home_for_profile(config, &profile, true)?;
+    save_policy(&fresh_home, &AuthPolicy::default())?;
+    drop(metadata_guard);
+    Ok((status_at(&fresh_home, name)?, result))
 }
 
 fn ensure_identity(
-    name: &str,
-    old: Option<&Credentials>,
-    new: &Credentials,
-    identity_detached: bool,
+    old_id: Option<&str>,
+    old_email: Option<&str>,
+    new_id: Option<&str>,
+    new_email: Option<&str>,
 ) -> AuthResult<()> {
-    if identity_detached {
-        return Ok(());
-    }
-
     // account_id is the stable provider identity. An email can change while
     // the underlying ChatGPT account remains the same, so only fall back to
     // email when one side does not expose an account ID.
-    if let (Some(old_id), Some(new_id)) = (
-        old.and_then(|credentials| credentials.account_id.as_deref()),
-        new.account_id.as_deref(),
-    ) {
+    if let (Some(old_id), Some(new_id)) = (old_id, new_id) {
         if old_id != new_id {
             return Err(Failure::Identity);
         }
         return Ok(());
     }
 
-    let expected = old
-        .and_then(|c| c.email.as_deref())
-        .or_else(|| name.contains('@').then_some(name));
-    if let Some(expected) = expected {
-        if !new
-            .email
-            .as_deref()
-            .is_some_and(|v| v.eq_ignore_ascii_case(expected))
-        {
+    if let Some(expected) = old_email {
+        if !new_email.is_some_and(|v| v.eq_ignore_ascii_case(expected)) {
             return Err(Failure::Identity);
         }
     }
-    if let Some(id) = old.and_then(|c| c.account_id.as_deref()) {
-        if new.account_id.as_deref() != Some(id) {
-            return Err(Failure::Identity);
-        }
+    if old_id.is_some() && new_id.is_none() {
+        return Err(Failure::Identity);
     }
     Ok(())
 }
@@ -783,12 +810,16 @@ fn quarantine_pending(home: &Path, pending: &Path, kind: &str) -> Result<()> {
 /// Read the complete local grant for a one-time, authenticated Broker import.
 /// Callers must send it directly to the configured Broker and must never print
 /// or persist the returned body outside the protected transport.
-pub(crate) fn with_broker_handoff<T>(
+pub(crate) fn with_broker_handoff(
     config: &CloakConfig,
     name: &str,
-    send: impl FnOnce(&str, &str) -> Result<T>,
-) -> Result<T> {
-    let home = auth_home(config, name, false)?;
+    expected_profile_id: Option<&str>,
+    send: impl FnOnce(&str, &str) -> Result<crate::BrokerMetadata>,
+) -> Result<crate::BrokerMetadata> {
+    let (profile, home) = auth_profile_and_home(config, name, false)?;
+    if expected_profile_id.is_some_and(|expected| expected != profile.profile_id) {
+        return Err(CloakError::Auth("环境已变化，未交接授权".into()));
+    }
     let _guard = lock(&home.join(".operation.lock"))?;
     let credentials = Credentials::read(&home)
         .map_err(|_| CloakError::Auth("授权文件无效，需要重新连接账号".to_string()))?
@@ -804,8 +835,21 @@ pub(crate) fn with_broker_handoff<T>(
     p.authority = AuthAuthority::Broker;
     p.enabled = false;
     save_policy(&home, &p)?;
-    let profile_id = crate::read_account(config, name)?.profile_id;
-    send(&profile_id, &credentials.body)
+    let metadata = send(&profile.profile_id, &credentials.body)?;
+    if metadata.key != profile.profile_id
+        || ensure_identity(
+            credentials.account_id.as_deref(),
+            credentials.email.as_deref(),
+            Some(&metadata.account_id),
+            Some(&metadata.email),
+        )
+        .is_err()
+    {
+        return Err(CloakError::Auth(
+            "Broker 未确认对应账号的授权，请重新读取状态".into(),
+        ));
+    }
+    Ok(metadata)
 }
 
 pub fn refresh_account_auth(config: &CloakConfig, name: &str) -> Result<AuthStatus> {
@@ -838,7 +882,9 @@ fn refresh_with(config: &CloakConfig, name: &str, binary: &Path) -> Result<AuthS
         if let Ok(Some(candidate)) = Credentials::read(&pending) {
             if candidate.digest != previous.digest
                 && candidate.expires_at > now()
-                && ensure_identity(name, Some(&previous), &candidate, false).is_ok()
+                && candidate
+                    .check_identity(previous.account_id.as_deref(), previous.email.as_deref())
+                    .is_ok()
             {
                 promote(&home, &candidate)?;
                 successful_policy(&home, false)?;
@@ -880,7 +926,9 @@ fn refresh_with(config: &CloakConfig, name: &str, binary: &Path) -> Result<AuthS
     // This is the recovery path; returning to the previous token would lose the rotation.
     if let Ok(Some(candidate)) = candidate.as_ref() {
         if candidate.digest != previous.digest && candidate.expires_at > now().saturating_add(60) {
-            if let Err(e) = ensure_identity(name, Some(&previous), candidate, false) {
+            if let Err(e) =
+                candidate.check_identity(previous.account_id.as_deref(), previous.email.as_deref())
+            {
                 failed_policy(&home, e)?;
                 return status_at(&home, name);
             }
@@ -938,13 +986,25 @@ pub fn login_account_auth_with_progress(
     cancel: &Arc<AtomicBool>,
     progress: impl Fn(AuthLoginProgress),
 ) -> Result<AuthStatus> {
+    login_account_auth_for_profile(config, name, None, browser_options, cancel, progress)
+}
+
+pub fn login_account_auth_for_profile(
+    config: &CloakConfig,
+    name: &str,
+    expected_profile_id: Option<&str>,
+    browser_options: &LaunchOptions,
+    cancel: &Arc<AtomicBool>,
+    progress: impl Fn(AuthLoginProgress),
+) -> Result<AuthStatus> {
     progress(AuthLoginProgress::Preparing);
     login_with_progress(
         config,
         name,
+        expected_profile_id,
         &resolve_codex_binary()?,
         cancel,
-        |raw| {
+        |profile, raw| {
             validate_auth_url(raw)?;
             progress(AuthLoginProgress::OpeningBrowser);
             let mut options = browser_options.clone();
@@ -953,6 +1013,11 @@ pub fn login_account_auth_with_progress(
             let start = Instant::now();
             let plan = crate::build_launch_plan_for_url(config, name, &options, raw)
                 .map_err(browser_failure)?;
+            if !crate::profile_metadata::require_profile_owner(&plan.profile_path)
+                .is_ok_and(|metadata| metadata.profile_id == profile.profile_id)
+            {
+                return Err(Failure::Identity);
+            }
             let launched = crate::launch_plan_reusing_profile_tab(config, plan, &options, start)
                 .map_err(browser_failure)?;
             progress(AuthLoginProgress::WaitingBrowser);
@@ -1056,10 +1121,11 @@ fn login_with(
     cancel: &AtomicBool,
     open: impl FnOnce(&str) -> AuthResult<Option<AuthBrowserMonitor>>,
 ) -> Result<AuthStatus> {
-    login_with_progress(config, name, binary, cancel, open, &|_| {})
+    test_login_with_progress(config, name, binary, cancel, open, &|_| {})
 }
 
-fn login_with_progress(
+#[cfg(test)]
+fn test_login_with_progress(
     config: &CloakConfig,
     name: &str,
     binary: &Path,
@@ -1067,20 +1133,41 @@ fn login_with_progress(
     open: impl FnOnce(&str) -> AuthResult<Option<AuthBrowserMonitor>>,
     progress: &impl Fn(AuthLoginProgress),
 ) -> Result<AuthStatus> {
-    let home = auth_home(config, name, true)?;
-    let _login_lock = lock(
-        &home
-            .parent()
-            .ok_or(Failure::Credentials)?
-            .join(".login.lock"),
+    login_with_progress(
+        config,
+        name,
+        None,
+        binary,
+        cancel,
+        |_, url| open(url),
+        progress,
     )
-    .map_err(|error| match error {
+}
+
+fn login_with_progress(
+    config: &CloakConfig,
+    name: &str,
+    expected_profile_id: Option<&str>,
+    binary: &Path,
+    cancel: &AtomicBool,
+    open: impl FnOnce(&crate::Account, &str) -> AuthResult<Option<AuthBrowserMonitor>>,
+    progress: &impl Fn(AuthLoginProgress),
+) -> Result<AuthStatus> {
+    let (profile, home) = auth_profile_and_home(config, name, false)?;
+    if expected_profile_id.is_some_and(|expected| expected != profile.profile_id) {
+        return Err(CloakError::Auth("环境已变化，未发起授权".into()));
+    }
+    let root = home.parent().ok_or(Failure::Credentials)?;
+    fs::create_dir_all(root)?;
+    crate::secure_dir(root)?;
+    let _login_lock = lock(&root.join(".login.lock")).map_err(|error| match error {
         CloakError::Auth(_) => CloakError::from(Failure::LoginBusy),
         other => other,
     })?;
+    let home = auth_home_for_profile(config, &profile, true)?;
     let _lock = lock(&home.join(".operation.lock"))?;
-    let previous = Credentials::read(&home).ok().flatten();
-    let identity_detached = policy(&home)?.identity_detached;
+    let mut p = policy(&home)?;
+    let previous = Credentials::read(&home);
     let pending = home.join(".pending-login");
     if pending.exists() {
         cleanup_pending(&pending)?;
@@ -1104,7 +1191,7 @@ fn login_with_progress(
             .get("loginId")
             .and_then(Value::as_str)
             .ok_or(Failure::Service)?;
-        let browser = open(url)?;
+        let browser = open(&profile, url)?;
         rpc.wait_login(login_id, cancel, LOGIN_TIMEOUT, browser, progress)?;
         // The matching success event has arrived. Browser lifetime and a late
         // cancellation must not discard its credentials while we commit them.
@@ -1124,16 +1211,54 @@ fn login_with_progress(
         // durable. Some providers emit the success event before their file
         // writer finishes; dropping the child here would kill that write.
         drop(rpc);
-        ensure_identity(name, previous.as_ref(), &candidate, identity_detached)?;
         if candidate.expires_at <= now() {
             return Err(Failure::Credentials);
         }
+        if let Some(local) = previous.as_ref().ok().and_then(Option::as_ref) {
+            candidate.check_identity(local.account_id.as_deref(), local.email.as_deref())?;
+        }
         Ok(candidate)
     })();
-    match result {
-        Ok(candidate) => {
+    // Imported grants may exist solely in Broker. Check the current binding
+    // before publishing a new auth file or label, even when the local file is
+    // missing. A configured but unreachable Broker is not proof of no binding.
+    let mut identity_mismatch = matches!(result, Err(Failure::Identity));
+    let verified = (|| -> Result<_> {
+        let candidate = result?;
+        let remote = crate::broker_client::broker_oauth_binding(config, &profile.profile_id)?;
+        let binding_check = if let Some(remote) = &remote {
+            candidate.check_identity(Some(&remote.account_id), Some(&remote.email))
+        } else if previous.is_err() {
+            // Do not treat an unreadable existing grant as first use.
+            let label = profile.authorized_name.as_deref().unwrap_or(name);
+            if !crate::looks_like_email(label)
+                || !candidate
+                    .email
+                    .as_deref()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(label))
+            {
+                Err(Failure::Identity)
+            } else {
+                Ok(())
+            }
+        } else {
+            Ok(())
+        };
+        if let Err(error) = binding_check {
+            identity_mismatch = true;
+            return Err(error.into());
+        }
+        let guard = crate::profile_metadata::metadata_lock(config)?;
+        if crate::profile_metadata::require_profile_owner(&profile.profile_path)?.profile_id
+            != profile.profile_id
+        {
+            return Err(CloakError::Auth("环境已变化，未保存授权".into()));
+        }
+        Ok((candidate, guard))
+    })();
+    match verified {
+        Ok((candidate, _profile_guard)) => {
             promote(&home, &candidate)?;
-            let mut p = policy(&home)?;
             p.authority = AuthAuthority::NoTrace;
             save_policy(&home, &p)?;
             successful_policy(&home, true)?;
@@ -1143,16 +1268,33 @@ fn login_with_progress(
                 cleanup_pending(&stale)?;
             }
             cleanup_pending(&pending)?;
-            status_at(&home, name)
+            let mut status = status_at(&home, name)?;
+            let label = profile.authorized_name.as_deref().unwrap_or(name);
+            if let Some(email) = candidate.email.as_deref().filter(|email| *email != label) {
+                // The authorized email is the user-facing environment name,
+                // including after a user-defined label. The browser directory
+                // remains keyed by the stable local environment name.
+                status.authorization_name_update = Some(
+                    match crate::sync_authorization_name_locked(config, &profile, email) {
+                        Ok(authorized_name) => AuthorizationNameUpdate::Updated {
+                            profile_id: profile.profile_id,
+                            authorized_name,
+                        },
+                        Err(CloakError::AccountExists(_)) => AuthorizationNameUpdate::Conflict,
+                        Err(_) => AuthorizationNameUpdate::NotSaved,
+                    },
+                );
+            }
+            Ok(status)
         }
         Err(error) => {
             cleanup_pending(&pending)?;
-            if error == Failure::Identity {
+            if identity_mismatch {
                 // Preserve the actionable mismatch across a panel reload so
                 // the user can still reach the explicit identity-switch path.
-                failed_policy(&home, error)?;
+                failed_policy(&home, Failure::Identity)?;
             }
-            Err(error.into())
+            Err(error)
         }
     }
 }

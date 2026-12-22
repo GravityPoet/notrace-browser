@@ -1,9 +1,9 @@
 //! Desktop-facing Broker operations. Service keys and credential bodies never
 //! cross the frontend IPC boundary; all returns are metadata only.
 use crate::{
-    format_access_credentials, reset_account_auth, AccessCredential, AuthStatus,
-    BrokerIdentityResetSummary, BrokerJsonFormat, BrokerJsonImportPreview, BrokerMetadata,
-    CloakConfig, CloakError, CodexQuotaResetResult, CodexQuotaSnapshot, Result,
+    format_access_credentials, AccessCredential, AuthStatus, BrokerIdentityResetSummary,
+    BrokerJsonFormat, BrokerJsonImportPreview, BrokerMetadata, CloakConfig, CloakError,
+    CodexQuotaResetResult, CodexQuotaSnapshot, Result,
 };
 use rand::RngCore;
 use reqwest::blocking::Client;
@@ -158,49 +158,75 @@ pub fn broker_overview(config: &CloakConfig) -> Result<BrokerOverview> {
     })
 }
 pub fn broker_push_account(config: &CloakConfig, name: &str) -> Result<BrokerMetadata> {
-    let connection = load(config)?.ok_or_else(|| CloakError::Auth("请先连接 Broker".into()))?;
-    crate::push_local_grant(config, name, &connection.endpoint, &connection.admin_key)
+    broker_push_account_for_profile(config, name, None)
 }
 
-/// Clear the current local and Broker authorization identity while preserving
-/// the browser profile and display name. The Broker archives the encrypted
-/// grant and any access-only CPA projections before the next login.
+pub fn broker_push_account_for_profile(
+    config: &CloakConfig,
+    name: &str,
+    profile_id: Option<&str>,
+) -> Result<BrokerMetadata> {
+    let connection = load(config)?.ok_or_else(|| CloakError::Auth("请先连接 Broker".into()))?;
+    crate::broker::push_local_grant_for_profile(
+        config,
+        name,
+        profile_id,
+        &connection.endpoint,
+        &connection.admin_key,
+    )
+}
+
+pub(crate) fn broker_oauth_binding(
+    config: &CloakConfig,
+    profile_id: &str,
+) -> Result<Option<BrokerMetadata>> {
+    let Some(connection) = load(config)? else {
+        return Ok(None);
+    };
+    lookup_binding(&connection, profile_id)
+}
+
+fn lookup_binding(connection: &Connection, profile_id: &str) -> Result<Option<BrokerMetadata>> {
+    let remote: Vec<BrokerMetadata> = request(connection, "GET", "/v1/admin/accounts", None)?;
+    Ok(remote
+        .into_iter()
+        .find(|metadata| metadata.key == profile_id))
+}
+
+/// Detach the current local and Broker OAuth identity by immutable profile ID.
+/// OAuth lives outside the browser's profile; neither the browser directory nor
+/// its running processes/cookies need to be touched to switch this grant.
 pub fn broker_reset_identity(
     config: &CloakConfig,
     name: &str,
+    profile_id: &str,
 ) -> Result<BrokerIdentityResetSummary> {
-    if crate::account_is_running(config, name)? {
-        return Err(CloakError::AccountRunning(name.to_string()));
-    }
-    let profile_id = crate::read_account(config, name)?.profile_id;
-    let connection = load(config)?;
-    let summary = if let Some(connection) = connection {
-        let remote: Vec<BrokerMetadata> = request(&connection, "GET", "/v1/admin/accounts", None)?;
-        if remote.iter().any(|metadata| metadata.key == profile_id) {
-            request(
-                &connection,
-                "POST",
-                &format!("/v1/admin/accounts/{}/reset", segment(&profile_id)?),
-                Some(json!({})),
-            )?
-        } else {
-            BrokerIdentityResetSummary {
-                key: profile_id.clone(),
-                old_email: String::new(),
-                archived: false,
-                cpa_archived_files: 0,
+    crate::auth::reset_account_auth_with(config, name, |profile| {
+        if profile.profile_id != profile_id {
+            return Err(CloakError::Auth("环境已变化，未清理授权".into()));
+        }
+        if let Some(connection) = load(config)? {
+            if lookup_binding(&connection, profile_id)?.is_some() {
+                let summary: BrokerIdentityResetSummary = request(
+                    &connection,
+                    "POST",
+                    &format!("/v1/admin/accounts/{}/reset", segment(profile_id)?),
+                    Some(json!({})),
+                )?;
+                if !summary.archived || summary.key != profile_id {
+                    return Err(CloakError::Auth("Broker 未确认此环境的旧授权已归档".into()));
+                }
+                return Ok(summary);
             }
         }
-    } else {
-        BrokerIdentityResetSummary {
-            key: profile_id.clone(),
+        Ok(BrokerIdentityResetSummary {
+            key: profile_id.to_string(),
             old_email: String::new(),
             archived: false,
             cpa_archived_files: 0,
-        }
-    };
-    reset_account_auth(config, name)?;
-    Ok(summary)
+        })
+    })
+    .map(|(_, summary)| summary)
 }
 
 pub fn broker_refresh_account(config: &CloakConfig, profile_id: &str) -> Result<BrokerMetadata> {
