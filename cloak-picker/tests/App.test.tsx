@@ -624,6 +624,61 @@ describe("Cloak Picker dialog regressions", () => {
     expect(codexRow?.textContent).toContain("3 个账号");
   });
 
+  it("previews and moves accounts in a created-date range to the recycle bin", async () => {
+    const manageDialog = await openManageDialog();
+    await click(buttonWithText("日期清理", manageDialog));
+
+    const active = readMockAccountsForTest().filter((account) => !account.trashed);
+    const day = (micros: number) => {
+      const date = new Date(Math.floor(micros / 1000));
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    };
+    const date = day(active[0].created_at);
+    const start = manageDialog.querySelector<HTMLInputElement>('input[aria-label="清理开始日期"]');
+    const end = manageDialog.querySelector<HTMLInputElement>('input[aria-label="清理结束日期"]');
+    await inputText(start as HTMLInputElement, date);
+    await inputText(end as HTMLInputElement, date);
+
+    expect(manageDialog.textContent).toContain(`将移入回收站 ${active.length} 个账号`);
+    await click(buttonWithText("预览并确认移入回收站", manageDialog));
+
+    let confirmation = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(confirmation?.textContent).toContain(`移入回收站 ${active.length} 个账号`);
+    expect(confirmation?.querySelector('[aria-label="日期清理确认账号"]')).not.toBeNull();
+    await click(buttonWithText("确认移入回收站", confirmation ?? document));
+    await settle(560);
+
+    expect(mockCommandCountForTest("delete_account")).toBe(active.length);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('#cloak-account-active-tab small')?.textContent).toBe("0");
+  });
+
+  it("uses the recycle-bin deletion date for permanent date cleanup", async () => {
+    const manageDialog = await openManageDialog();
+    await click(buttonWithText("日期清理", manageDialog));
+
+    const trashed = readMockAccountsForTest().filter((account) => account.trashed);
+    const target = trashed[0];
+    const date = new Date(Math.floor((target.deleted_at ?? 0) / 1000));
+    const dateValue = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    await inputText(manageDialog.querySelector<HTMLInputElement>('input[aria-label="清理开始日期"]') as HTMLInputElement, dateValue);
+    await inputText(manageDialog.querySelector<HTMLInputElement>('input[aria-label="清理结束日期"]') as HTMLInputElement, dateValue);
+    await selectValue(manageDialog.querySelector<HTMLSelectElement>('select[aria-label="清理日期字段"]') as HTMLSelectElement, "deleted_at");
+    await selectValue(manageDialog.querySelector<HTMLSelectElement>('select[aria-label="清理账号范围"]') as HTMLSelectElement, "trash");
+    await selectValue(manageDialog.querySelector<HTMLSelectElement>('select[aria-label="清理处理方式"]') as HTMLSelectElement, "permanent");
+
+    expect(manageDialog.textContent).toContain("将彻底删除 1 个账号");
+    await click(buttonWithText("预览并确认彻底删除", manageDialog));
+    const confirmation = document.querySelector<HTMLElement>('[role="alertdialog"]');
+    expect(confirmation?.textContent).toContain("彻底删除 1 个账号");
+    expect(confirmation?.textContent).toContain(target.name);
+    await click(buttonWithText("确认彻底删除", confirmation ?? document));
+    await settle(560);
+
+    expect(mockCommandCountForTest("permanently_delete_account")).toBe(1);
+    expect(readMockAccountsForTest().some((account) => account.name === target.name)).toBe(false);
+  });
+
   it("exports an encrypted workspace and previews renamed imports before restoring", async () => {
     await click(buttonWithText("工作区备份", document.querySelector('[aria-label="工作区工具"]')!));
 

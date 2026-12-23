@@ -249,12 +249,24 @@ type WorkspaceImportSummary = {
   picker_state: WorkspacePickerState | null;
 };
 
+type DateCleanupField = "created_at" | "deleted_at";
+type DateCleanupAction = "trash" | "permanent";
+type DateCleanupScope = "all" | "active" | "trash";
+
+type DateCleanupCriteria = {
+  startDate: string;
+  endDate: string;
+  dateField: DateCleanupField;
+  scope: DateCleanupScope;
+  action: DateCleanupAction;
+};
+
 type DialogState =
   | { kind: "create"; value: string; group: string }
   | { kind: "createGroup"; value: string; returnToManage?: boolean }
   | { kind: "rename"; account: Account; value: string }
   | { kind: "renameGroup"; groupLabel: string; count: number; value: string; returnToManage?: boolean }
-  | { kind: "manage"; section: "groups" | "marks" }
+  | { kind: "manage"; section: "groups" | "marks" | "cleanup" }
   | { kind: "workspace" }
   | { kind: "proxy"; account: Account; value: string }
   | { kind: "region"; account: Account; value: string }
@@ -269,7 +281,8 @@ type DialogState =
   | { kind: "bulkPermanentDelete"; accounts: Account[] }
   | { kind: "deleteGroup"; groupLabel: string; count: number; returnToManage?: boolean }
   | { kind: "deleteTag"; label: string; accounts: Account[] }
-  | { kind: "permanentDeleteTag"; label: string; accounts: Account[] };
+  | { kind: "permanentDeleteTag"; label: string; accounts: Account[] }
+  | ({ kind: "dateCleanupConfirm"; accounts: Account[] } & DateCleanupCriteria);
 
 type GroupContextMenuState = {
   groupLabel: string;
@@ -1467,6 +1480,11 @@ export default function App() {
       return;
     }
 
+    if (dialog.kind === "dateCleanupConfirm") {
+      await confirmDateCleanup(dialog, dialog.accounts);
+      return;
+    }
+
     if (dialog.kind === "manage" || dialog.kind === "workspace") return;
 
     const value = dialog.value.trim();
@@ -1712,7 +1730,7 @@ export default function App() {
     openDialog({ kind: "create", value: "", group: defaultCreateGroupValue() }, trigger);
   }
 
-  function openManageDialog(section: "groups" | "marks", trigger?: HTMLElement | null) {
+  function openManageDialog(section: "groups" | "marks" | "cleanup", trigger?: HTMLElement | null) {
     setGroupContextMenu(null);
     setAccountContextMenu(null);
     openDialog({ kind: "manage", section }, trigger);
@@ -2949,6 +2967,84 @@ export default function App() {
     }
   }
 
+  async function confirmDateCleanup(criteria: DateCleanupCriteria, confirmedTargets: Account[]) {
+    if (confirmedTargets.length === 0) {
+      setDialogError("当前日期范围内没有可处理的账号。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setDialogError("");
+    setBulkStatus("");
+    let appliedCount = 0;
+    try {
+      const [active, trashed] = await Promise.all([
+        call<Account[]>("list_accounts"),
+        call<Account[]>("list_trashed_accounts"),
+      ]);
+      const currentTargets = dateCleanupAccounts([...active, ...trashed], criteria);
+      if (!sameDateCleanupTargets(confirmedTargets, currentTargets)) {
+        setDialog({ kind: "dateCleanupConfirm", ...criteria, accounts: currentTargets });
+        setDialogError("账号列表或日期已变化，已更新预览；尚未执行任何清理，请再次确认。");
+        return;
+      }
+      if (currentTargets.length === 0) {
+        setDialogError("当前日期范围内没有可处理的账号。");
+        return;
+      }
+
+      const runningStates = await Promise.all(
+        currentTargets.map(async (account) => ({
+          account,
+          running: await call<boolean>("account_is_running", { name: account.name }),
+        })),
+      );
+      const runningNames = runningStates.filter((state) => state.running).map((state) => state.account.name);
+      if (runningNames.length > 0) {
+        throw new Error(`请先关闭正在运行的账号：${runningNames.map((name) => middleTruncate(name, 24)).join("、")}`);
+      }
+
+      const applied: Account[] = [];
+      try {
+        for (const account of currentTargets) {
+          await call<void>(criteria.action === "trash" ? "delete_account" : "permanently_delete_account", { name: account.name });
+          applied.push(account);
+          appliedCount = applied.length;
+        }
+      } catch (caught) {
+        if (criteria.action === "trash") {
+          const rollbackResults = await Promise.allSettled(
+            [...applied].reverse().map((account) => call<Account>("restore_account", { name: account.name })),
+          );
+          const rollbackFailed = rollbackResults.some((result) => result.status === "rejected");
+          throw new Error(`${errorMessage(caught)}${applied.length === 0
+            ? "；尚未改动任何账号。"
+            : rollbackFailed
+              ? "；部分账号回滚失败，请刷新后逐项核对。"
+              : "；已回滚本轮已完成的账号。"}`);
+        }
+        throw new Error(`已彻底删除 ${applied.length} 个账号，其余账号未处理：${errorMessage(caught)}`);
+      }
+
+      setDialog(null);
+      setPlan(null);
+      exitBulkSelection();
+      await refresh(undefined, accountView);
+      setBulkStatus(`已按${dateCleanupFieldLabel(criteria.dateField)} ${criteria.startDate} 至 ${criteria.endDate} ${dateCleanupActionLabel(criteria.action)} ${currentTargets.length} 个账号。`);
+    } catch (caught) {
+      const message = errorMessage(caught);
+      if (criteria.action === "permanent" && appliedCount > 0) {
+        setDialog(null);
+        exitBulkSelection();
+      }
+      setDialogError(message);
+      setError(message);
+      await refresh(undefined, accountView);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirmDeleteAccount(account: Account) {
     setBusy(true);
     setError("");
@@ -4112,6 +4208,8 @@ export default function App() {
                 ? { kind: "manage", section: "marks" }
                 : dialog.kind === "permanentDeleteTag"
                   ? { kind: "deleteTag", label: dialog.label, accounts: dialog.accounts }
+                : dialog.kind === "dateCleanupConfirm"
+                  ? { kind: "manage", section: "cleanup" }
                 : dialog.kind === "createGroup" || dialog.kind === "renameGroup" || dialog.kind === "deleteGroup"
                 ? dialog.returnToManage
                   ? { kind: "manage", section: "groups" }
@@ -4126,6 +4224,7 @@ export default function App() {
           onConfirmDeleteTag={(label, accountsToClear) => void confirmDeleteTag(label, accountsToClear)}
           onConfirmDeleteTagAndAccounts={(label, accountsToDelete) => void confirmBulkPermanentDelete(accountsToDelete, label)}
           onConfirmPermanentDelete={confirmPermanentDeleteAccount}
+          onConfirmDateCleanup={(criteria, accountsToDelete) => void confirmDateCleanup(criteria, accountsToDelete)}
           groupOptions={groupOptions}
           managedGroups={managedGroups}
           allAccounts={allAccounts}
@@ -4448,6 +4547,7 @@ function EditorDialog({
   onConfirmDeleteTag,
   onConfirmDeleteTagAndAccounts,
   onConfirmPermanentDelete,
+  onConfirmDateCleanup,
   groupOptions,
   managedGroups,
   allAccounts,
@@ -4478,6 +4578,7 @@ function EditorDialog({
   onConfirmDeleteTag: (label: string, accountsToClear: Account[]) => void;
   onConfirmDeleteTagAndAccounts: (label: string, accountsToDelete: Account[]) => void;
   onConfirmPermanentDelete: (account: Account) => void;
+  onConfirmDateCleanup: (criteria: DateCleanupCriteria, accounts: Account[]) => void;
   groupOptions: GroupOption[];
   managedGroups: ManagedGroup[];
   allAccounts: Account[];
@@ -4567,6 +4668,52 @@ function EditorDialog({
     );
   }
 
+  if (dialog.kind === "dateCleanupConfirm") {
+    const actionLabel = dateCleanupActionLabel(dialog.action);
+    const permanent = dialog.action === "permanent";
+    return (
+      <div className="modalBackdrop">
+        <div
+          aria-labelledby={dialogTitleId}
+          aria-modal="true"
+          className="modal dateCleanupConfirmModal"
+          ref={(node) => {
+            modalRef.current = node;
+          }}
+          role={permanent ? "alertdialog" : "dialog"}
+          tabIndex={-1}
+        >
+          <button className="modalClose" disabled={busy} type="button" aria-label="关闭" onClick={onClose}>
+            <X size={15} />
+          </button>
+          <h2 id={dialogTitleId}>{actionLabel} {dialog.accounts.length} 个账号？</h2>
+          <p>
+            按{dateCleanupFieldLabel(dialog.dateField)} {dialog.startDate} 至 {dialog.endDate}，范围为{dateCleanupScopeLabel(dialog.scope)}。
+            {permanent ? "彻底删除不可恢复，请核对名单后继续。" : "账号会保留在回收站，之后仍可恢复。"}
+          </p>
+          <ul aria-label="日期清理确认账号" className="bulkDialogAccountList">
+            {dialog.accounts.slice(0, 6).map((account) => <li key={account.profile_id}>{account.name}</li>)}
+            {dialog.accounts.length > 6 ? <li>以及另外 {dialog.accounts.length - 6} 个账号</li> : null}
+          </ul>
+          {error ? <p className="modalError" role="alert">{error}</p> : null}
+          <div className="modalActions">
+            <button autoFocus className="secondaryButton" disabled={busy} type="button" onClick={onClose}>
+              返回修改
+            </button>
+            <button
+              className={permanent ? "dangerButton" : "primaryButton"}
+              disabled={busy || dialog.accounts.length === 0}
+              type="button"
+              onClick={() => onConfirmDateCleanup(dialog, dialog.accounts)}
+            >
+              {busy ? "处理中..." : `确认${actionLabel}`}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (dialog.kind === "manage") {
     return (
       <div className="modalBackdrop">
@@ -4584,7 +4731,7 @@ function EditorDialog({
             <X size={15} />
           </button>
           <div className="manageHeader">
-            <h2 id={dialogTitleId}>分组与标签</h2>
+            <h2 id={dialogTitleId}>{dialog.section === "cleanup" ? "账号清理" : "分组与标签"}</h2>
           </div>
           <div className="manageTabs" role="tablist" aria-label="管理类型">
             <button
@@ -4610,6 +4757,18 @@ function EditorDialog({
             >
               <Tags aria-hidden="true" size={14} />
               标签
+            </button>
+            <button
+              aria-controls="cloak-manage-cleanup"
+              aria-selected={dialog.section === "cleanup"}
+              autoFocus={dialog.section === "cleanup"}
+              className={dialog.section === "cleanup" ? "active" : ""}
+              role="tab"
+              type="button"
+              onClick={() => onChange({ kind: "manage", section: "cleanup" })}
+            >
+              <CalendarClock aria-hidden="true" size={14} />
+              日期清理
             </button>
           </div>
           {dialog.section === "groups" ? (
@@ -4673,7 +4832,7 @@ function EditorDialog({
                 ))}
               </div>
             </section>
-          ) : (
+          ) : dialog.section === "marks" ? (
             <ManageMarkPresets
               busy={busy}
               accounts={allAccounts}
@@ -4684,6 +4843,12 @@ function EditorDialog({
                 onSelectManagedAccount(account);
               }}
               onDeleteTag={(label, members) => onChange({ kind: "deleteTag", label, accounts: members })}
+            />
+          ) : (
+            <DateCleanupPanel
+              busy={busy}
+              accounts={allAccounts}
+              onPreview={(criteria, accounts) => onChange({ kind: "dateCleanupConfirm", ...criteria, accounts })}
             />
           )}
           <div className="modalActions manageModalActions">
@@ -5845,6 +6010,150 @@ function SortableGroupPicker({
   );
 }
 
+function DateCleanupPanel({
+  busy,
+  accounts,
+  onPreview,
+}: {
+  busy: boolean;
+  accounts: Account[];
+  onPreview: (criteria: DateCleanupCriteria, accounts: Account[]) => void;
+}) {
+  const [criteria, setCriteria] = useState<DateCleanupCriteria>({
+    startDate: "",
+    endDate: "",
+    dateField: "created_at",
+    scope: "active",
+    action: "trash",
+  });
+  const [formError, setFormError] = useState("");
+  const targets = useMemo(() => dateCleanupAccounts(accounts, criteria), [accounts, criteria]);
+  const validationError = dateCleanupValidation(criteria);
+  const canPreview = !busy && !validationError && targets.length > 0;
+  const actionLabel = dateCleanupActionLabel(criteria.action);
+
+  function updateCriteria(next: Partial<DateCleanupCriteria>) {
+    setCriteria((current) => ({ ...current, ...next }));
+    setFormError("");
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const error = dateCleanupValidation(criteria);
+    if (error) {
+      setFormError(error);
+      return;
+    }
+    if (targets.length === 0) {
+      setFormError("当前条件没有匹配账号，请调整日期字段、范围或日期区间。");
+      return;
+    }
+    onPreview(criteria, targets);
+  }
+
+  return (
+    <section aria-label="日期清理" className="manageSection dateCleanupSection" id="cloak-manage-cleanup" role="tabpanel">
+      <div className="manageSectionHeader">
+        <div>
+          <strong>按日期范围批量处理账号</strong>
+          <span>日期含首尾两天；按本机时区计算。先查看命中名单，再确认清理。</span>
+        </div>
+      </div>
+      <form className="dateCleanupForm" onSubmit={submit}>
+        <div className="dateCleanupGrid">
+          <label className="field">
+            <span>开始日期</span>
+            <input
+              aria-label="清理开始日期"
+              disabled={busy}
+              required
+              type="date"
+              value={criteria.startDate}
+              onChange={(event) => updateCriteria({ startDate: event.currentTarget.value })}
+            />
+          </label>
+          <label className="field">
+            <span>结束日期（含当天）</span>
+            <input
+              aria-label="清理结束日期"
+              disabled={busy}
+              required
+              type="date"
+              value={criteria.endDate}
+              onChange={(event) => updateCriteria({ endDate: event.currentTarget.value })}
+            />
+          </label>
+        </div>
+        <label className="field">
+          <span>日期字段</span>
+          <select
+            aria-label="清理日期字段"
+            disabled={busy}
+            value={criteria.dateField}
+            onChange={(event) => updateCriteria({ dateField: event.currentTarget.value as DateCleanupField })}
+          >
+            <option value="created_at">创建日期</option>
+            <option value="deleted_at">移入回收站日期</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>账号范围</span>
+          <select
+            aria-label="清理账号范围"
+            disabled={busy}
+            value={criteria.scope}
+            onChange={(event) => updateCriteria({ scope: event.currentTarget.value as DateCleanupScope })}
+          >
+            <option value="active">活跃账号</option>
+            <option value="trash">回收站账号</option>
+            <option value="all">全部账号</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>处理方式</span>
+          <select
+            aria-label="清理处理方式"
+            disabled={busy}
+            value={criteria.action}
+            onChange={(event) => updateCriteria({ action: event.currentTarget.value as DateCleanupAction })}
+          >
+            <option value="trash">移入回收站（可恢复）</option>
+            <option value="permanent">彻底删除（不可恢复）</option>
+          </select>
+        </label>
+        <div className="dateCleanupHint" role="note">
+          {criteria.action === "trash"
+            ? "移入回收站只会处理当前仍活跃的账号；账号目录和登录数据会保留。"
+            : "彻底删除会删除账号目录、登录数据和缓存，并清理对应授权；运行中的账号会被跳过并要求先关闭。"}
+        </div>
+        <div className="dateCleanupPreview" aria-live="polite" role="status">
+          <div>
+            <strong>{validationError ? "等待日期范围" : `将${actionLabel} ${targets.length} 个账号`}</strong>
+            <span>
+              {validationError
+                ? "请选择开始和结束日期"
+                : `${dateCleanupScopeLabel(criteria.scope)} · ${dateCleanupFieldLabel(criteria.dateField)}`}
+            </span>
+          </div>
+          {targets.length > 0 ? (
+            <ul aria-label="日期清理预览账号">
+              {targets.slice(0, 4).map((account) => <li key={account.profile_id}>{account.name}</li>)}
+              {targets.length > 4 ? <li>以及另外 {targets.length - 4} 个账号</li> : null}
+            </ul>
+          ) : null}
+        </div>
+        {formError ? <p className="manageInlineError" role="alert">{formError}</p> : null}
+        <div className="dateCleanupActions">
+          <button className={criteria.action === "permanent" ? "dangerButton" : "primaryButton"} disabled={!canPreview} type="submit">
+            <CalendarClock aria-hidden="true" size={14} />
+            预览并确认{actionLabel}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 function ManageMarkPresets({ busy, accounts, onSelectAccount, onDeleteTag }: {
   busy: boolean;
   accounts: Account[];
@@ -6261,6 +6570,7 @@ function dialogConfig(
     | { kind: "permanentDeleteTag" }
     | { kind: "manage" }
     | { kind: "workspace" }
+    | { kind: "dateCleanupConfirm" }
   >,
 ): {
   title: string;
@@ -6515,6 +6825,67 @@ function compareAccountsByDeletedAt(left: Account, right: Account) {
   return compareAccountsByCreatedAt(left, right);
 }
 
+function localDateBoundaryMicros(value: string, endExclusive = false): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    date.getFullYear() !== year
+    || date.getMonth() !== month - 1
+    || date.getDate() !== day
+  ) return null;
+  if (endExclusive) date.setDate(date.getDate() + 1);
+  return date.getTime() * 1000;
+}
+
+function dateCleanupAccounts(accounts: Account[], criteria: DateCleanupCriteria): Account[] {
+  const start = localDateBoundaryMicros(criteria.startDate);
+  const end = localDateBoundaryMicros(criteria.endDate, true);
+  if (start === null || end === null || start >= end) return [];
+  return accounts.filter((account) => {
+    if (criteria.scope === "active" && account.trashed) return false;
+    if (criteria.scope === "trash" && !account.trashed) return false;
+    // Moving an already trashed account to the trash would rewrite its
+    // deletion timestamp, so soft cleanup only considers active accounts.
+    if (criteria.action === "trash" && account.trashed) return false;
+    const timestamp = criteria.dateField === "created_at" ? account.created_at : account.deleted_at;
+    return timestamp !== null && timestamp >= start && timestamp < end;
+  });
+}
+
+function sameDateCleanupTargets(left: Account[], right: Account[]): boolean {
+  if (left.length !== right.length) return false;
+  const rightById = new Map(right.map((account) => [account.profile_id, account]));
+  return left.every((account) => {
+    const current = rightById.get(account.profile_id);
+    return Boolean(
+      current
+      && current.name === account.name
+      && current.profile_path === account.profile_path
+      && current.trashed === account.trashed
+      && current.created_at === account.created_at
+      && current.deleted_at === account.deleted_at,
+    );
+  });
+}
+
+function dateCleanupFieldLabel(field: DateCleanupField): string {
+  return field === "created_at" ? "创建日期" : "移入回收站日期";
+}
+
+function dateCleanupScopeLabel(scope: DateCleanupScope): string {
+  if (scope === "active") return "活跃账号";
+  if (scope === "trash") return "回收站账号";
+  return "全部账号";
+}
+
+function dateCleanupActionLabel(action: DateCleanupAction): string {
+  return action === "trash" ? "移入回收站" : "彻底删除";
+}
+
 function normalizeAccountSearch(value: string) {
   return value.normalize("NFKC").trim().toLocaleLowerCase();
 }
@@ -6552,6 +6923,14 @@ function accountSearchRank(account: Account, normalizedSearch: string, scope: Ac
   if ((scope === "all" || scope === "account") && name.includes(normalizedSearch)) return 4;
   if (values.some((value) => value.includes(normalizedSearch))) return 5;
   return null;
+}
+
+function dateCleanupValidation(criteria: DateCleanupCriteria): string {
+  const start = localDateBoundaryMicros(criteria.startDate);
+  const end = localDateBoundaryMicros(criteria.endDate, true);
+  if (start === null || end === null) return "请选择有效的开始日期和结束日期。";
+  if (start >= end) return "结束日期不能早于开始日期。";
+  return "";
 }
 
 function searchAccounts(accounts: Account[], normalizedSearch: string, scope: AccountSearchScope = "all"): Account[] {

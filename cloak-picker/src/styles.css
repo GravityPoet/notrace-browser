@@ -2947,6 +2947,81 @@ button:disabled {
   padding: 3px;
 }
 
+.manageModal .manageTabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.dateCleanupForm {
+  display: grid;
+  gap: 11px;
+}
+
+.dateCleanupGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dateCleanupForm select {
+  width: 100%;
+  height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: #fbfcff;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  padding: 0 9px;
+}
+
+.dateCleanupForm select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.dateCleanupHint,
+.dateCleanupPreview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 9px 10px;
+}
+
+.dateCleanupPreview {
+  display: grid;
+  gap: 7px;
+}
+
+.dateCleanupPreview > div {
+  display: grid;
+  gap: 2px;
+}
+
+.dateCleanupPreview strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.dateCleanupPreview ul {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text);
+}
+
+.dateCleanupActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dateCleanupConfirmModal {
+  width: min(500px, calc(100vw - 36px));
+}
+
 .manageTabs button {
   display: inline-flex;
   align-items: center;
