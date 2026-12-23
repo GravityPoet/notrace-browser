@@ -249,6 +249,8 @@ describe("Cloak Picker dialog regressions", () => {
     expect(dialog?.querySelector(".accountStatCard.active strong")?.textContent).toBe("3");
     expect(dialog?.querySelector(".accountStatCard.trash strong")?.textContent).toBe("2");
     expect(dialog?.textContent).toContain("分组分布");
+    expect(dialog?.textContent).toContain("最早创建");
+    expect(dialog?.textContent).toContain("demo-alpha@example.com");
     await click(buttonWithText("完成", dialog ?? document));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });

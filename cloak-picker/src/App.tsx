@@ -4577,6 +4577,8 @@ function AccountStatisticsDialog({
   }, [accounts]);
   const newestCreated = accounts.reduce<Account | null>((latest, account) =>
     !latest || account.created_at > latest.created_at ? account : latest, null);
+  const oldestCreated = accounts.reduce<Account | null>((earliest, account) =>
+    !earliest || account.created_at < earliest.created_at ? account : earliest, null);
   const newestDeleted = trashedAccounts.reduce<Account | null>((latest, account) =>
     !latest || (account.deleted_at ?? 0) > (latest.deleted_at ?? 0) ? account : latest, null);
 
@@ -4648,6 +4650,7 @@ function AccountStatisticsDialog({
           </div>
           <div className="accountStatsDateRows">
             <div><span>最新创建</span><strong>{newestCreated ? formatCreatedAt(newestCreated.created_at) : "无"}</strong></div>
+            <div><span>最早创建</span><strong>{oldestCreated ? formatCreatedAt(oldestCreated.created_at) : "无"}</strong><small>{oldestCreated?.name ?? ""}</small></div>
             <div><span>最近移入回收站</span><strong>{newestDeleted?.deleted_at ? formatCreatedAt(newestDeleted.deleted_at) : "无"}</strong></div>
           </div>
         </section>
