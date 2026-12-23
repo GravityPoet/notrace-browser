@@ -415,6 +415,10 @@ export function setMockRunningAccountForTest(name: string) {
   mockRunningAccounts.add(name);
 }
 
+export function clearMockRunningAccountsForTest() {
+  mockRunningAccounts.clear();
+}
+
 export function setMockAuthorizedNameForTest(name: string, authorizedName: string) {
   mockAuthorizedNames.set(name, authorizedName);
 }
@@ -626,6 +630,7 @@ export default function App() {
   const [forceCloseStatus, setForceCloseStatus] = useState("");
   const [forceCloseBusy, setForceCloseBusy] = useState(false);
   const forceCloseRef = useRef(false);
+  const previousBrowserCountRef = useRef<number | null>(null);
   const [browserStatus, setBrowserStatus] = useState<BrowserProcessStatus | null>(null);
   const [seatRecovery, setSeatRecovery] = useState<SeatUsage | null>(null);
   const [groupContextMenu, setGroupContextMenu] = useState<GroupContextMenuState | null>(null);
@@ -857,6 +862,27 @@ export default function App() {
     } finally {
       forceCloseRef.current = false;
       setForceCloseBusy(false);
+    }
+  }
+
+  async function checkSeatAfterBrowserExit() {
+    try {
+      const next = await call<SeatUsage | null>("license_session_status");
+      if (forceCloseRef.current) return;
+      if (!next) {
+        setForceCloseStatus("浏览器窗口已退出，但暂时无法查询上游席位释放状态。稍后会继续检查。");
+        return;
+      }
+      const available = next.limit === null || next.active < next.limit;
+      if (available) {
+        setSeatRecovery(null);
+        setForceCloseStatus("浏览器窗口已退出，上游席位已释放，可以启动浏览器了。");
+      } else {
+        setSeatRecovery(next);
+        setForceCloseStatus(`浏览器窗口已退出；上游仍占用席位 ${next.active}/${next.limit}。自动复查中，释放时间由上游决定。`);
+      }
+    } catch {
+      setForceCloseStatus("浏览器窗口已退出，但暂时无法查询上游席位释放状态。稍后会继续检查。");
     }
   }
 
@@ -1247,7 +1273,14 @@ export default function App() {
       checking = true;
       try {
         const next = await call<BrowserProcessStatus>("browser_process_status");
-        if (!cancelled && !forceCloseRef.current) setBrowserStatus(next);
+        const previous = previousBrowserCountRef.current;
+        previousBrowserCountRef.current = next.browser_count;
+        if (!cancelled && !forceCloseRef.current) {
+          setBrowserStatus(next);
+          if (previous !== null && previous > 0 && next.browser_count === 0) {
+            void checkSeatAfterBrowserExit();
+          }
+        }
       } catch {
         if (!cancelled) setBrowserStatus(null);
       } finally {

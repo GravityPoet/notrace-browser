@@ -6,6 +6,7 @@ import type { BrokerMetadata } from "../src/BrokerPanel";
 
 import App, {
   cancelNextMockChallengeAuditForTest,
+  clearMockRunningAccountsForTest,
   emitMockStartupErrorForTest,
   errorMessage,
   failNextMockCommandForTest,
@@ -460,6 +461,19 @@ describe("Cloak Picker dialog regressions", () => {
     expect(document.body.textContent).toContain("上游席位已释放，可以启动浏览器了");
     expect(document.querySelector(".warningToast")).toBeNull();
   }, 12_000);
+
+  it("checks the upstream seat after a normal browser exit", async () => {
+    setMockCloseSeatsForTest({ active: 1, limit: 1 });
+    setMockRunningAccountForTest("demo-alpha@example.com");
+    await settle(2_300);
+    clearMockRunningAccountsForTest();
+    await settle(2_300);
+    expect(document.body.textContent).toContain("浏览器窗口已退出");
+    expect(document.body.textContent).toContain("上游仍占用席位 1/1");
+    setMockCloseSeatsForTest({ active: 0, limit: 1 });
+    await settle(5_300);
+    expect(document.body.textContent).toContain("上游席位已释放，可以启动浏览器了");
+  }, 14_000);
 
   it("does not claim a released seat when the upstream query is unavailable", async () => {
     setMockCloseSeatsForTest(null);
