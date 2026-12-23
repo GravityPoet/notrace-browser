@@ -376,6 +376,21 @@ summary:focus-visible {
   padding: 9px 10px;
 }
 
+.accountStatsCleanup {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.compactDateCleanup {
+  gap: 9px;
+}
+
+.compactDateCleanup .dateCleanupHint {
+  font-size: 10px;
+}
+
 .browserProcessCount {
   color: var(--muted);
   font-size: 11px;
@@ -3123,10 +3138,6 @@ button:disabled {
   border-radius: 9px;
   background: var(--surface);
   padding: 3px;
-}
-
-.manageModal .manageTabs {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .dateCleanupForm {

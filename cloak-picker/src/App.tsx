@@ -267,7 +267,7 @@ type DialogState =
   | { kind: "createGroup"; value: string; returnToManage?: boolean }
   | { kind: "rename"; account: Account; value: string }
   | { kind: "renameGroup"; groupLabel: string; count: number; value: string; returnToManage?: boolean }
-  | { kind: "manage"; section: "groups" | "marks" | "cleanup" }
+  | { kind: "manage"; section: "groups" | "marks" }
   | { kind: "stats" }
   | { kind: "workspace" }
   | { kind: "proxy"; account: Account; value: string }
@@ -1732,7 +1732,7 @@ export default function App() {
     openDialog({ kind: "create", value: "", group: defaultCreateGroupValue() }, trigger);
   }
 
-  function openManageDialog(section: "groups" | "marks" | "cleanup", trigger?: HTMLElement | null) {
+  function openManageDialog(section: "groups" | "marks", trigger?: HTMLElement | null) {
     setGroupContextMenu(null);
     setAccountContextMenu(null);
     openDialog({ kind: "manage", section }, trigger);
@@ -4221,7 +4221,7 @@ export default function App() {
                 : dialog.kind === "permanentDeleteTag"
                   ? { kind: "deleteTag", label: dialog.label, accounts: dialog.accounts }
                 : dialog.kind === "dateCleanupConfirm"
-                  ? { kind: "manage", section: "cleanup" }
+                  ? { kind: "stats" }
                 : dialog.kind === "createGroup" || dialog.kind === "renameGroup" || dialog.kind === "deleteGroup"
                 ? dialog.returnToManage
                   ? { kind: "manage", section: "groups" }
@@ -4551,6 +4551,7 @@ function AccountStatisticsDialog({
   busy,
   dialogTitleId,
   onClose,
+  onPreviewDateCleanup,
   onRefresh,
   setModalRef,
 }: {
@@ -4558,6 +4559,7 @@ function AccountStatisticsDialog({
   busy: boolean;
   dialogTitleId: string;
   onClose: () => void;
+  onPreviewDateCleanup: (criteria: DateCleanupCriteria, accounts: Account[]) => void;
   onRefresh: () => void;
   setModalRef: (node: HTMLElement | null) => void;
 }) {
@@ -4658,6 +4660,18 @@ function AccountStatisticsDialog({
         <div className="accountStatsNote" role="note">
           彻底删除的账号不会出现在统计中；移入回收站的账号仍计入全环境和回收站。
         </div>
+        <section className="accountStatsCleanup" aria-labelledby="account-stats-cleanup-title">
+          <div className="accountStatsSectionHeader">
+            <h3 id="account-stats-cleanup-title">按日期清理账号</h3>
+            <span>预览后确认</span>
+          </div>
+          <DateCleanupPanel
+            busy={busy}
+            accounts={accounts}
+            compact
+            onPreview={onPreviewDateCleanup}
+          />
+        </section>
         <div className="modalActions">
           <button className="secondaryButton" disabled={busy} type="button" onClick={onClose}>完成</button>
         </div>
@@ -4810,6 +4824,7 @@ function EditorDialog({
         busy={busy}
         dialogTitleId={dialogTitleId}
         onClose={onClose}
+        onPreviewDateCleanup={(criteria, accountsToDelete) => onChange({ kind: "dateCleanupConfirm", ...criteria, accounts: accountsToDelete })}
         onRefresh={onRefreshAccounts}
         setModalRef={(node) => {
           modalRef.current = node;
@@ -4881,7 +4896,7 @@ function EditorDialog({
             <X size={15} />
           </button>
           <div className="manageHeader">
-            <h2 id={dialogTitleId}>{dialog.section === "cleanup" ? "账号清理" : "分组与标签"}</h2>
+            <h2 id={dialogTitleId}>分组与标签</h2>
           </div>
           <div className="manageTabs" role="tablist" aria-label="管理类型">
             <button
@@ -4907,18 +4922,6 @@ function EditorDialog({
             >
               <Tags aria-hidden="true" size={14} />
               标签
-            </button>
-            <button
-              aria-controls="cloak-manage-cleanup"
-              aria-selected={dialog.section === "cleanup"}
-              autoFocus={dialog.section === "cleanup"}
-              className={dialog.section === "cleanup" ? "active" : ""}
-              role="tab"
-              type="button"
-              onClick={() => onChange({ kind: "manage", section: "cleanup" })}
-            >
-              <CalendarClock aria-hidden="true" size={14} />
-              日期清理
             </button>
           </div>
           {dialog.section === "groups" ? (
@@ -4982,7 +4985,7 @@ function EditorDialog({
                 ))}
               </div>
             </section>
-          ) : dialog.section === "marks" ? (
+          ) : (
             <ManageMarkPresets
               busy={busy}
               accounts={allAccounts}
@@ -4993,12 +4996,6 @@ function EditorDialog({
                 onSelectManagedAccount(account);
               }}
               onDeleteTag={(label, members) => onChange({ kind: "deleteTag", label, accounts: members })}
-            />
-          ) : (
-            <DateCleanupPanel
-              busy={busy}
-              accounts={allAccounts}
-              onPreview={(criteria, accounts) => onChange({ kind: "dateCleanupConfirm", ...criteria, accounts })}
             />
           )}
           <div className="modalActions manageModalActions">
@@ -6163,10 +6160,12 @@ function SortableGroupPicker({
 function DateCleanupPanel({
   busy,
   accounts,
+  compact = false,
   onPreview,
 }: {
   busy: boolean;
   accounts: Account[];
+  compact?: boolean;
   onPreview: (criteria: DateCleanupCriteria, accounts: Account[]) => void;
 }) {
   const [criteria, setCriteria] = useState<DateCleanupCriteria>({
@@ -6202,13 +6201,13 @@ function DateCleanupPanel({
   }
 
   return (
-    <section aria-label="日期清理" className="manageSection dateCleanupSection" id="cloak-manage-cleanup" role="tabpanel">
-      <div className="manageSectionHeader">
+    <section aria-label="日期清理" className={`manageSection dateCleanupSection ${compact ? "compactDateCleanup" : ""}`} id={compact ? undefined : "cloak-manage-cleanup"} role="tabpanel">
+      {!compact ? <div className="manageSectionHeader">
         <div>
           <strong>按日期范围批量处理账号</strong>
           <span>日期含首尾两天；按本机时区计算。先查看命中名单，再确认清理。</span>
         </div>
-      </div>
+      </div> : null}
       <form className="dateCleanupForm" onSubmit={submit}>
         <div className="dateCleanupGrid">
           <label className="field">

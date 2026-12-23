@@ -643,8 +643,8 @@ describe("Cloak Picker dialog regressions", () => {
   });
 
   it("previews and moves accounts in a created-date range to the recycle bin", async () => {
-    const manageDialog = await openManageDialog();
-    await click(buttonWithText("日期清理", manageDialog));
+    await click(buttonWithText("统计", document.querySelector('[aria-label="工作区工具"]')!));
+    const manageDialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
 
     const active = readMockAccountsForTest().filter((account) => !account.trashed);
     const day = (micros: number) => {
@@ -672,8 +672,8 @@ describe("Cloak Picker dialog regressions", () => {
   });
 
   it("uses the recycle-bin deletion date for permanent date cleanup", async () => {
-    const manageDialog = await openManageDialog();
-    await click(buttonWithText("日期清理", manageDialog));
+    await click(buttonWithText("统计", document.querySelector('[aria-label="工作区工具"]')!));
+    const manageDialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
 
     const trashed = readMockAccountsForTest().filter((account) => account.trashed);
     const target = trashed[0];
