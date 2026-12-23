@@ -198,6 +198,176 @@ summary:focus-visible {
 .workspaceTool:hover:not(:disabled) { border-color: rgba(0, 113, 227, 0.3); background: var(--accent-soft); }
 .workspaceTool:disabled { opacity: 0.5; cursor: default; }
 
+.accountStatsModal {
+  width: min(620px, calc(100vw - 36px));
+  gap: 14px;
+}
+
+.accountStatsHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-right: 34px;
+}
+
+.accountStatsHeader h2,
+.accountStatsHeader p {
+  margin: 0;
+}
+
+.accountStatsHeader p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.accountStatsCards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.accountStatCard {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  padding: 11px 12px;
+}
+
+.accountStatCard span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 620;
+}
+
+.accountStatCard strong {
+  color: var(--text);
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.accountStatCard small {
+  color: var(--soft);
+  font-size: 10px;
+}
+
+.accountStatCard.total { border-color: rgba(0, 113, 227, 0.22); background: var(--accent-soft); }
+.accountStatCard.active { border-color: rgba(26, 143, 75, 0.22); background: #f1fbf4; }
+.accountStatCard.trash { border-color: rgba(217, 45, 32, 0.2); background: #fff7f6; }
+
+.accountStatsSection {
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+}
+
+.accountStatsSectionHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.accountStatsSectionHeader h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.accountStatsSectionHeader span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.accountStatsGroups {
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.accountStatsGroupRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 7px 30px 7px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.accountStatsGroupRow:last-child { border-bottom: 0; }
+
+.accountStatsGroupName {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accountStatsGroupCounts {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 2px;
+  text-align: right;
+}
+
+.accountStatsGroupCounts strong {
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.accountStatsGroupCounts small,
+.accountStatsEmpty,
+.accountStatsDateRows span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.accountStatsEmpty { margin: 0; }
+
+.accountStatsDateRows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.accountStatsDateRows > div {
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  padding: 9px 10px;
+}
+
+.accountStatsDateRows strong {
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.accountStatsNote {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 9px 10px;
+}
+
 .browserProcessCount {
   color: var(--muted);
   font-size: 11px;

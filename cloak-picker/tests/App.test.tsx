@@ -234,7 +234,23 @@ describe("Cloak Picker dialog regressions", () => {
   it("keeps workspace tools visible without opening the management menu", () => {
     const toolLabels = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="工作区工具"] button'))
       .map((button) => button.textContent?.trim());
-    expect(toolLabels).toEqual(["工作区备份", "管理"]);
+    expect(toolLabels).toEqual(["工作区备份", "管理", "统计"]);
+  });
+
+  it("opens a read-only account statistics panel with current counts", async () => {
+    await click(buttonWithText("统计", document.querySelector('[aria-label="工作区工具"]')!));
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.querySelector("h2")?.textContent).toBe("账号统计");
+    expect(dialog?.textContent).toContain("全环境");
+    expect(dialog?.textContent).toContain("活跃");
+    expect(dialog?.textContent).toContain("回收站");
+    expect(dialog?.querySelectorAll(".accountStatCard")).toHaveLength(3);
+    expect(dialog?.querySelector(".accountStatCard.total strong")?.textContent).toBe("5");
+    expect(dialog?.querySelector(".accountStatCard.active strong")?.textContent).toBe("3");
+    expect(dialog?.querySelector(".accountStatCard.trash strong")?.textContent).toBe("2");
+    expect(dialog?.textContent).toContain("分组分布");
+    await click(buttonWithText("完成", dialog ?? document));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("only adds the result count when filtering and keeps the sort control available", async () => {

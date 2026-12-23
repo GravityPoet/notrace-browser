@@ -668,7 +668,7 @@ const NATIVE_E2E_DRIVER: &str = r#"
     const visibleTools = Array.from(document.querySelectorAll('.workspaceTool'))
       .filter(button => button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().height > 0)
       .map(button => button.textContent.trim());
-    for (const label of ['工作区备份', '管理']) {
+    for (const label of ['工作区备份', '管理', '统计']) {
       if (!visibleTools.includes(label)) throw new Error(`首屏工具栏缺少：${label}`);
     }
     checks.push('workspace-tools-visible');

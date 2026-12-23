@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   ArchiveRestore,
   ArrowDownUp,
+  ChartNoAxesColumn,
   CalendarClock,
   Check,
   ChevronDown,
@@ -267,6 +268,7 @@ type DialogState =
   | { kind: "rename"; account: Account; value: string }
   | { kind: "renameGroup"; groupLabel: string; count: number; value: string; returnToManage?: boolean }
   | { kind: "manage"; section: "groups" | "marks" | "cleanup" }
+  | { kind: "stats" }
   | { kind: "workspace" }
   | { kind: "proxy"; account: Account; value: string }
   | { kind: "region"; account: Account; value: string }
@@ -1485,7 +1487,7 @@ export default function App() {
       return;
     }
 
-    if (dialog.kind === "manage" || dialog.kind === "workspace") return;
+    if (dialog.kind === "manage" || dialog.kind === "workspace" || dialog.kind === "stats") return;
 
     const value = dialog.value.trim();
     if (dialog.kind === "createGroup") {
@@ -3382,6 +3384,16 @@ export default function App() {
               <Settings2 aria-hidden="true" size={16} />
               <strong>管理</strong>
             </button>
+            <button
+              aria-label="打开账号统计"
+              className="workspaceTool"
+              type="button"
+              disabled={busy || bulkSelectionMode}
+              onClick={(event) => openDialog({ kind: "stats" }, event.currentTarget)}
+            >
+              <ChartNoAxesColumn aria-hidden="true" size={16} />
+              <strong>统计</strong>
+            </button>
           </div>
         </div>
         <div className="globalSearchDock">{workbenchSearch}</div>
@@ -4225,6 +4237,7 @@ export default function App() {
           onConfirmDeleteTagAndAccounts={(label, accountsToDelete) => void confirmBulkPermanentDelete(accountsToDelete, label)}
           onConfirmPermanentDelete={confirmPermanentDeleteAccount}
           onConfirmDateCleanup={(criteria, accountsToDelete) => void confirmDateCleanup(criteria, accountsToDelete)}
+          onRefreshAccounts={() => { void run(() => refresh()); }}
           groupOptions={groupOptions}
           managedGroups={managedGroups}
           allAccounts={allAccounts}
@@ -4533,6 +4546,123 @@ function AccountGroupSection({
   );
 }
 
+function AccountStatisticsDialog({
+  accounts,
+  busy,
+  dialogTitleId,
+  onClose,
+  onRefresh,
+  setModalRef,
+}: {
+  accounts: Account[];
+  busy: boolean;
+  dialogTitleId: string;
+  onClose: () => void;
+  onRefresh: () => void;
+  setModalRef: (node: HTMLElement | null) => void;
+}) {
+  const activeAccounts = useMemo(() => accounts.filter((account) => !account.trashed), [accounts]);
+  const trashedAccounts = useMemo(() => accounts.filter((account) => account.trashed), [accounts]);
+  const groups = useMemo(() => {
+    const result = new Map<string, { total: number; active: number; trash: number }>();
+    for (const account of accounts) {
+      const label = accountGroupLabel(account);
+      const current = result.get(label) ?? { total: 0, active: 0, trash: 0 };
+      current.total += 1;
+      if (account.trashed) current.trash += 1;
+      else current.active += 1;
+      result.set(label, current);
+    }
+    return [...result.entries()].sort((left, right) => right[1].total - left[1].total || left[0].localeCompare(right[0], "zh-CN"));
+  }, [accounts]);
+  const newestCreated = accounts.reduce<Account | null>((latest, account) =>
+    !latest || account.created_at > latest.created_at ? account : latest, null);
+  const newestDeleted = trashedAccounts.reduce<Account | null>((latest, account) =>
+    !latest || (account.deleted_at ?? 0) > (latest.deleted_at ?? 0) ? account : latest, null);
+
+  return (
+    <div className="modalBackdrop">
+      <section
+        aria-labelledby={dialogTitleId}
+        aria-modal="true"
+        className="modal accountStatsModal"
+        ref={setModalRef}
+        role="dialog"
+        tabIndex={-1}
+      >
+        <button className="modalClose" disabled={busy} type="button" aria-label="关闭" onClick={onClose}>
+          <X size={15} />
+        </button>
+        <div className="accountStatsHeader">
+          <div>
+            <h2 id={dialogTitleId}>账号统计</h2>
+            <p>只读统计当前已读取的账号列表；需要核对清理结果时点击重新读取。</p>
+          </div>
+          <button className="secondaryButton" disabled={busy} type="button" onClick={onRefresh}>
+            <RefreshCw className={busy ? "spin" : undefined} size={14} />
+            重新读取
+          </button>
+        </div>
+
+        <div className="accountStatsCards" aria-label="账号数量统计">
+          <div className="accountStatCard total">
+            <span>全环境</span>
+            <strong>{accounts.length}</strong>
+            <small>全部账号目录</small>
+          </div>
+          <div className="accountStatCard active">
+            <span>活跃</span>
+            <strong>{activeAccounts.length}</strong>
+            <small>可直接启动</small>
+          </div>
+          <div className="accountStatCard trash">
+            <span>回收站</span>
+            <strong>{trashedAccounts.length}</strong>
+            <small>仍保留目录</small>
+          </div>
+        </div>
+
+        <section className="accountStatsSection" aria-labelledby="account-stats-groups-title">
+          <div className="accountStatsSectionHeader">
+            <h3 id="account-stats-groups-title">分组分布</h3>
+            <span>{groups.length} 个分组</span>
+          </div>
+          {groups.length > 0 ? (
+            <div className="accountStatsGroups">
+              {groups.map(([label, counts]) => (
+                <div className="accountStatsGroupRow" key={label}>
+                  <span className="accountStatsGroupName" title={label}>{label}</span>
+                  <span className="accountStatsGroupCounts">
+                    <strong>{counts.total}</strong>
+                    <small>活跃 {counts.active} · 回收站 {counts.trash}</small>
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : <p className="accountStatsEmpty">暂无账号。</p>}
+        </section>
+
+        <section className="accountStatsSection accountStatsDates" aria-labelledby="account-stats-dates-title">
+          <div className="accountStatsSectionHeader">
+            <h3 id="account-stats-dates-title">日期概览</h3>
+          </div>
+          <div className="accountStatsDateRows">
+            <div><span>最新创建</span><strong>{newestCreated ? formatCreatedAt(newestCreated.created_at) : "无"}</strong></div>
+            <div><span>最近移入回收站</span><strong>{newestDeleted?.deleted_at ? formatCreatedAt(newestDeleted.deleted_at) : "无"}</strong></div>
+          </div>
+        </section>
+
+        <div className="accountStatsNote" role="note">
+          彻底删除的账号不会出现在统计中；移入回收站的账号仍计入全环境和回收站。
+        </div>
+        <div className="modalActions">
+          <button className="secondaryButton" disabled={busy} type="button" onClick={onClose}>完成</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function EditorDialog({
   dialog,
   busy,
@@ -4548,6 +4678,7 @@ function EditorDialog({
   onConfirmDeleteTagAndAccounts,
   onConfirmPermanentDelete,
   onConfirmDateCleanup,
+  onRefreshAccounts,
   groupOptions,
   managedGroups,
   allAccounts,
@@ -4579,6 +4710,7 @@ function EditorDialog({
   onConfirmDeleteTagAndAccounts: (label: string, accountsToDelete: Account[]) => void;
   onConfirmPermanentDelete: (account: Account) => void;
   onConfirmDateCleanup: (criteria: DateCleanupCriteria, accounts: Account[]) => void;
+  onRefreshAccounts: () => void;
   groupOptions: GroupOption[];
   managedGroups: ManagedGroup[];
   allAccounts: Account[];
@@ -4661,6 +4793,21 @@ function EditorDialog({
         onClose={onClose}
         onImported={onWorkspaceImported}
         pickerState={workspacePickerState}
+        setModalRef={(node) => {
+          modalRef.current = node;
+        }}
+      />
+    );
+  }
+
+  if (dialog.kind === "stats") {
+    return (
+      <AccountStatisticsDialog
+        accounts={allAccounts}
+        busy={busy}
+        dialogTitleId={dialogTitleId}
+        onClose={onClose}
+        onRefresh={onRefreshAccounts}
         setModalRef={(node) => {
           modalRef.current = node;
         }}
@@ -6570,6 +6717,7 @@ function dialogConfig(
     | { kind: "permanentDeleteTag" }
     | { kind: "manage" }
     | { kind: "workspace" }
+    | { kind: "stats" }
     | { kind: "dateCleanupConfirm" }
   >,
 ): {
