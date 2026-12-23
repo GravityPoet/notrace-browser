@@ -369,6 +369,7 @@ const mockPermanentlyDeletedAccounts = new Set<string>();
 let mockChallengeAuditCancelled = false;
 let mockWorkspaceCancellation = false;
 const mockRunningAccounts = new Set<string>();
+let mockWindowlessCleanupClosed = 0;
 const mockBrokerAccounts = new Map<string, BrokerMetadata>();
 const mockAuthorizedNames = new Map<string, string>();
 const mockRenamedAccounts = new Map<string, string>();
@@ -430,8 +431,13 @@ export function setMockRunningAccountForTest(name: string) {
   mockRunningAccounts.add(name);
 }
 
+export function setMockWindowlessCleanupForTest(closed: number) {
+  mockWindowlessCleanupClosed = closed;
+}
+
 export function clearMockRunningAccountsForTest() {
   mockRunningAccounts.clear();
+  mockWindowlessCleanupClosed = 0;
 }
 
 export function setMockAuthorizedNameForTest(name: string, authorizedName: string) {
@@ -880,9 +886,11 @@ export default function App() {
     }
   }
 
-  async function checkSeatAfterBrowserExit() {
+  async function checkSeatAfterBrowserExit(initialSeats?: SeatUsage | null) {
     try {
-      const next = await call<SeatUsage | null>("license_session_status");
+      const next = initialSeats !== undefined && initialSeats !== null
+        ? initialSeats
+        : await call<SeatUsage | null>("license_session_status");
       if (forceCloseRef.current) return;
       if (!next) {
         setForceCloseStatus("浏览器窗口已退出，但暂时无法查询上游席位释放状态。稍后会继续检查。");
@@ -1287,13 +1295,16 @@ export default function App() {
       if (checking || forceCloseRef.current) return;
       checking = true;
       try {
+        const cleanup = launchInFlightRef.current.size === 0
+          ? await call<ForceCloseResult>("close_browsers_without_windows")
+          : null;
         const next = await call<BrowserProcessStatus>("browser_process_status");
         const previous = previousBrowserCountRef.current;
         previousBrowserCountRef.current = next.browser_count;
         if (!cancelled && !forceCloseRef.current) {
           setBrowserStatus(next);
-          if (previous !== null && previous > 0 && next.browser_count === 0) {
-            void checkSeatAfterBrowserExit();
+          if (((previous !== null && previous > 0) || (cleanup !== null && cleanup.closed > 0)) && next.browser_count === 0) {
+            void checkSeatAfterBrowserExit(cleanup && cleanup.closed > 0 ? cleanup.seats : undefined);
           }
         }
       } catch {
@@ -7540,6 +7551,14 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
     throw new Error(`mock ${command} failed`);
   }
   if (command === "browser_process_status") return { browser_count: mockRunningAccounts.size, helper_count: 0 } as T;
+  if (command === "close_browsers_without_windows") {
+    const closed = mockWindowlessCleanupClosed;
+    if (closed > 0) {
+      mockWindowlessCleanupClosed = 0;
+      mockRunningAccounts.clear();
+    }
+    return { closed, force_killed: 0, remaining: 0, seats: closed > 0 ? mockCloseSeats : null } as T;
+  }
   if (command === "account_is_running") return mockRunningAccounts.has(requestedName) as T;
   if (command === "license_session_status") return mockCloseSeats as T;
   if (command === "force_close_all_browsers") {

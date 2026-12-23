@@ -1,6 +1,7 @@
 mod browser_processes;
 pub use browser_processes::{
-    browser_process_status, close_account_browser, force_close_all_browsers,
+    browser_process_status, close_account_browser, close_browsers_without_windows,
+    force_close_all_browsers,
     license_session_status, BrowserProcessStatus, ForceCloseResult, SeatUsage,
 };
 mod broker;
@@ -2004,6 +2005,13 @@ fn ensure_license_seat_available(
     browser_binary: &Path,
     cancellation: Option<&AtomicBool>,
 ) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        // Reap any already-closed windowless Chromium process via SIGTERM
+        // before querying upstream seats so closing a window with the red X
+        // and immediately launching another account succeeds on the first try.
+        let _ = browser_processes::close_browsers_without_windows(config);
+    }
     license::wait_for_available_seat(
         cancellation,
         || license::query_session_seats(license_key),

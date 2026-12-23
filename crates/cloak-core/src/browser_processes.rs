@@ -57,10 +57,42 @@ pub fn license_session_status(config: &CloakConfig) -> Option<SeatUsage> {
         })
 }
 
+fn query_seats_after_close(config: &CloakConfig, closed_any: bool) -> Option<SeatUsage> {
+    let mut seats = license_session_status(config)?;
+    if !closed_any {
+        return Some(seats);
+    }
+    // A clean SIGTERM shutdown releases the upstream seat as the browser exits,
+    // but server-side state can lag by a fraction of a second over slow routes.
+    // Give the release a short bounded window before reporting a stale seat.
+    for _ in 0..3 {
+        if seats.limit.is_none_or(|limit| seats.active < limit) {
+            return Some(seats);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        match license_session_status(config) {
+            Some(next) => seats = next,
+            None => return Some(seats),
+        }
+    }
+    Some(seats)
+}
+
 pub fn force_close_all_browsers(config: &CloakConfig) -> Result<ForceCloseResult> {
     let mut result = platform::close_all(config)?;
     if result.remaining == 0 {
-        result.seats = license_session_status(config);
+        result.seats = query_seats_after_close(config, result.closed > 0);
+    }
+    Ok(result)
+}
+
+/// Close managed Chromium instances whose last native window has disappeared.
+/// Hidden, minimized and off-screen windows still count as live windows and are
+/// left alone. This is the normal-exit cleanup path used before seat polling.
+pub fn close_browsers_without_windows(config: &CloakConfig) -> Result<ForceCloseResult> {
+    let mut result = platform::close_browsers_without_windows(config)?;
+    if result.closed > 0 && result.remaining == 0 {
+        result.seats = query_seats_after_close(config, true);
     }
     Ok(result)
 }
@@ -84,17 +116,26 @@ mod platform {
     use std::collections::HashSet;
     use std::ffi::OsStr;
     use std::io;
+    use std::mem::size_of;
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    const PRIMARY_GRACEFUL_TIMEOUT: Duration = Duration::from_secs(6);
+    const HELPER_GRACEFUL_TIMEOUT: Duration = Duration::from_secs(2);
+    const WINDOWLESS_STARTUP_GRACE: Duration = Duration::from_secs(3);
+    const NO_STARTUP_WINDOW_GRACE: Duration = Duration::from_secs(15);
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     struct BrowserProcess {
         pid: i32,
         executable: PathBuf,
         primary: bool,
+        profile: Option<String>,
+        no_startup_window: bool,
+        code_sign_cleanup: bool,
     }
 
     struct Scope {
@@ -102,27 +143,56 @@ mod platform {
         custom_binary: Option<PathBuf>,
         profiles: Vec<String>,
         include_bare: bool,
+        include_all_under_root: bool,
     }
 
     impl Scope {
+        fn collect_account_profiles(config: &CloakConfig) -> Vec<String> {
+            let mut seen = HashSet::new();
+            let mut profiles = Vec::new();
+            for entry in std::fs::read_dir(&config.account_base)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let path = entry.path();
+                let raw_needle = crate::user_data_dir_needle(&path);
+                if seen.insert(raw_needle.clone()) {
+                    profiles.push(raw_needle);
+                }
+                let real_path = crate::real_browser_path(path);
+                let real_needle = crate::user_data_dir_needle(&real_path);
+                if seen.insert(real_needle.clone()) {
+                    profiles.push(real_needle);
+                }
+            }
+            profiles
+        }
+
         fn new(config: &CloakConfig) -> Self {
             let root = crate::real_browser_path(config.cloakbrowser_root.clone());
             let custom_binary = crate::resolve_browser(config)
                 .ok()
                 .map(|resolved| resolved.binary)
                 .filter(|binary| !binary.starts_with(&root));
-            let profiles = std::fs::read_dir(&config.account_base)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| crate::user_data_dir_needle(&entry.path()))
-                .collect();
+            let profiles = Self::collect_account_profiles(config);
             Self {
                 root,
                 custom_binary,
                 profiles,
                 include_bare: true,
+                include_all_under_root: false,
             }
+        }
+
+        /// Explicit force-close scope: every current-user Chromium binary and
+        /// helper running from `config.cloakbrowser_root` shares this runtime's
+        /// license key and seat pool, including bare launches, deleted/renamed
+        /// profiles, and stuck audit profiles.
+        fn all_under_root(config: &CloakConfig) -> Self {
+            let mut scope = Self::new(config);
+            scope.include_all_under_root = true;
+            scope
         }
 
         fn for_profile(config: &CloakConfig, profile_path: &Path) -> Self {
@@ -142,6 +212,7 @@ mod platform {
                 custom_binary,
                 profiles,
                 include_bare: false,
+                include_all_under_root: false,
             }
         }
 
@@ -167,16 +238,21 @@ mod platform {
         }
 
         fn classify_command(&self, executable: &Path, command: &str) -> Option<bool> {
-            let managed_profile = self
+            let matched_profile = self
                 .profiles
                 .iter()
-                .any(|profile| crate::command_line_mentions_user_data_dir(command, profile));
+                .find(|profile| crate::command_line_mentions_user_data_dir(command, profile))
+                .cloned();
+            let managed_profile = matched_profile.is_some();
             if let Some(primary) = self.classify(executable) {
-                // A bare launch under our runtime root is also ours during global
-                // recovery, but a single-profile close must only touch that exact
-                // profile. Never classify by command text alone: scripts may
-                // contain browser paths.
-                return (managed_profile
+                // Explicit force-close covers every Chromium process running
+                // from our runtime root so no orphaned/temp/deleted profile can
+                // keep holding the shared seat. Background status/windowless
+                // cleanup remains restricted to managed profiles + bare launches.
+                // Never classify by command text alone: scripts may contain
+                // browser paths.
+                return (self.include_all_under_root
+                    || managed_profile
                     || (self.include_bare && !command.contains("--user-data-dir=")))
                 .then_some(primary);
             }
@@ -301,20 +377,62 @@ mod platform {
             let Some(primary) = scope.classify_command(&executable, &command) else {
                 continue;
             };
+            let profile = scope
+                .profiles
+                .iter()
+                .find(|profile| crate::command_line_mentions_user_data_dir(&command, profile))
+                .cloned();
             processes.push(BrowserProcess {
                 pid,
                 executable,
                 primary,
+                profile,
+                no_startup_window: command.contains("--no-startup-window"),
+                code_sign_cleanup: command.contains("--type=code-sign-clone-cleanup"),
             });
         }
         Ok(processes)
+    }
+
+    fn process_age(pid: i32) -> Option<Duration> {
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size_of::<libc::proc_bsdinfo>() as libc::c_int,
+            )
+        };
+        if written != size_of::<libc::proc_bsdinfo>() as libc::c_int {
+            return None;
+        }
+        let started = UNIX_EPOCH
+            .checked_add(Duration::new(
+                info.pbi_start_tvsec,
+                (info.pbi_start_tvusec as u32).saturating_mul(1000),
+            ))?;
+        Some(
+            SystemTime::now()
+                .duration_since(started)
+                .unwrap_or(Duration::ZERO),
+        )
+    }
+
+    fn is_finished_launching(pid: i32) -> bool {
+        objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .map_or(true, |app| app.isFinishedLaunching())
     }
 
     pub(super) fn status(config: &CloakConfig) -> Result<BrowserProcessStatus> {
         let processes = scan(&Scope::new(config))?;
         Ok(BrowserProcessStatus {
             browser_count: processes.iter().filter(|process| process.primary).count(),
-            helper_count: processes.iter().filter(|process| !process.primary).count(),
+            helper_count: processes
+                .iter()
+                .filter(|process| !process.primary && !process.code_sign_cleanup)
+                .count(),
         })
     }
 
@@ -323,18 +441,17 @@ mod platform {
         if executable_for_pid(process.pid).as_ref() != Some(&process.executable) {
             return Ok(());
         }
-        if !force && process.primary {
-            if let Some(app) =
-                objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(
-                    process.pid,
-                )
-            {
-                if app.terminate() {
-                    return Ok(());
-                }
-            }
-        }
-        // A positive PID is obtained from the current user's native inventory.
+        // Always send POSIX SIGTERM (not NSRunningApplication::terminate) for
+        // graceful Chromium shutdown on macOS:
+        // 1. When all windows were closed via red X / Cmd+W, AppKit's
+        //    kAEQuitApplication hits Chromium's windowless fast-exit path
+        //    (~200ms) and skips CloakBrowser's license seat release, stranding
+        //    the upstream seat until lease timeout.
+        // 2. When a page holds a beforeunload handler, AppKit's quit stalls on
+        //    a modal sheet until SIGKILL escalation, also stranding the seat.
+        // SIGTERM runs Chromium's GracefulShutdownHandler in every state
+        // (open window, windowless, beforeunload), flushes profile state, and
+        // releases the upstream seat immediately (~0.4-0.5s).
         let result = unsafe {
             libc::kill(
                 process.pid,
@@ -368,32 +485,164 @@ mod platform {
         // Orphan helpers are also closed when no primary remains.
         let has_primary = initial.iter().any(|process| process.primary);
         for process in &initial {
-            if process.primary || !has_primary {
+            if process.primary || (!has_primary && !process.code_sign_cleanup) {
                 signal(process, false)?;
             }
         }
-        let stubborn = wait_for_exit(scope, Duration::from_secs(3))?;
+        let graceful_timeout = if has_primary {
+            PRIMARY_GRACEFUL_TIMEOUT
+        } else {
+            HELPER_GRACEFUL_TIMEOUT
+        };
+        let stubborn = wait_for_exit(scope, graceful_timeout)?;
         seen.extend(stubborn.iter().cloned());
         for process in &stubborn {
-            signal(process, true)?;
+            if !process.code_sign_cleanup {
+                signal(process, true)?;
+            }
         }
-        let remaining = wait_for_exit(scope, Duration::from_secs(2))?;
+        let remaining = wait_for_exit(scope, HELPER_GRACEFUL_TIMEOUT)?;
+        let remaining_blocking: Vec<_> = remaining
+            .into_iter()
+            .filter(|process| !process.code_sign_cleanup)
+            .collect();
         Ok(ForceCloseResult {
             closed: seen
                 .iter()
-                .filter(|process| !remaining.contains(process))
+                .filter(|process| !process.code_sign_cleanup && !remaining_blocking.contains(process))
                 .count(),
             force_killed: stubborn
                 .iter()
-                .filter(|process| !remaining.contains(process))
+                .filter(|process| !process.code_sign_cleanup && !remaining_blocking.contains(process))
                 .count(),
-            remaining: remaining.len(),
+            remaining: remaining_blocking.len(),
             seats: None,
         })
     }
 
     pub(super) fn close_all(config: &CloakConfig) -> Result<ForceCloseResult> {
-        close_scope(&Scope::new(config))
+        close_scope(&Scope::all_under_root(config))
+    }
+
+    fn wait_for_targets(
+        scope: &Scope,
+        targets: &[BrowserProcess],
+        timeout: Duration,
+    ) -> Result<Vec<BrowserProcess>> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let current = scan(scope)?;
+            let remaining = current
+                .into_iter()
+                .filter(|process| targets.iter().any(|target| target.pid == process.pid))
+                .collect::<Vec<_>>();
+            if remaining.is_empty() || Instant::now() >= deadline {
+                return Ok(remaining);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub(super) fn close_browsers_without_windows(
+        config: &CloakConfig,
+    ) -> Result<ForceCloseResult> {
+        close_browsers_without_windows_with_min_age(config, WINDOWLESS_STARTUP_GRACE)
+    }
+
+    fn close_browsers_without_windows_with_min_age(
+        config: &CloakConfig,
+        min_age: Duration,
+    ) -> Result<ForceCloseResult> {
+        let scope = Scope::new(config);
+        let initial = scan(&scope)?;
+        let orphaned = initial
+            .iter()
+            .filter(|process| {
+                if !process.primary {
+                    return false;
+                }
+                if !is_finished_launching(process.pid) {
+                    return false;
+                }
+                if !min_age.is_zero() {
+                    let required_age = if process.no_startup_window {
+                        min_age.max(NO_STARTUP_WINDOW_GRACE)
+                    } else {
+                        min_age
+                    };
+                    if !process_age(process.pid).is_some_and(|age| age >= required_age) {
+                        return false;
+                    }
+                }
+                auth_window_exists(process.pid as u32) == Some(false)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if orphaned.is_empty() {
+            return Ok(ForceCloseResult {
+                closed: 0,
+                force_killed: 0,
+                remaining: 0,
+                seats: None,
+            });
+        }
+
+        let mut seen = HashSet::new();
+        for process in &orphaned {
+            seen.insert(process.clone());
+            signal(process, false)?;
+        }
+        let stubborn = wait_for_targets(&scope, &orphaned, PRIMARY_GRACEFUL_TIMEOUT)?;
+        for process in &stubborn {
+            signal(process, true)?;
+        }
+        let remaining_primary = wait_for_targets(&scope, &stubborn, HELPER_GRACEFUL_TIMEOUT)?;
+
+        // A Chromium helper can outlive its primary process. Reap only helpers
+        // tied to the profiles whose primary window was already confirmed gone,
+        // plus bare helpers when a bare primary was reaped and none remains.
+        let orphaned_profiles = orphaned
+            .iter()
+            .filter_map(|process| process.profile.clone())
+            .collect::<HashSet<_>>();
+        let reaped_bare_primary = orphaned.iter().any(|process| process.profile.is_none());
+        let post_scan = scan(&scope)?;
+        let bare_primary_alive = post_scan
+            .iter()
+            .any(|process| process.primary && process.profile.is_none());
+        let helpers = post_scan
+            .into_iter()
+            .filter(|process| {
+                !process.primary
+                    && !process.code_sign_cleanup
+                    && (process
+                        .profile
+                        .as_ref()
+                        .is_some_and(|profile| orphaned_profiles.contains(profile))
+                        || (reaped_bare_primary && !bare_primary_alive && process.profile.is_none()))
+            })
+            .collect::<Vec<_>>();
+        for process in &helpers {
+            seen.insert(process.clone());
+            signal(process, false)?;
+        }
+        let stubborn_helpers = wait_for_targets(&scope, &helpers, HELPER_GRACEFUL_TIMEOUT)?;
+        for process in &stubborn_helpers {
+            signal(process, true)?;
+        }
+        let remaining_helpers =
+            wait_for_targets(&scope, &stubborn_helpers, HELPER_GRACEFUL_TIMEOUT)?;
+
+        let remaining = remaining_primary.len() + remaining_helpers.len();
+        let force_killed = stubborn.len() - remaining_primary.len()
+            + stubborn_helpers.len()
+            - remaining_helpers.len();
+        Ok(ForceCloseResult {
+            closed: seen.len() - remaining,
+            force_killed,
+            remaining,
+            seats: None,
+        })
     }
 
     pub(super) fn close_profile(
@@ -414,6 +663,7 @@ mod platform {
                 custom_binary: None,
                 profiles: vec![],
                 include_bare: true,
+                include_all_under_root: false,
             };
             assert_eq!(
                 scope.classify(Path::new(
@@ -445,6 +695,7 @@ mod platform {
                 custom_binary: None,
                 profiles: vec![crate::user_data_dir_needle(Path::new("/tmp/accounts/work"))],
                 include_bare: true,
+                include_all_under_root: false,
             };
             assert_eq!(
                 scope.classify_command(binary, &binary.to_string_lossy()),
@@ -465,6 +716,20 @@ mod platform {
                 scope.classify_command(Path::new("/bin/sh"), &binary.to_string_lossy()),
                 None
             );
+
+            let force_scope = Scope {
+                include_all_under_root: true,
+                ..scope
+            };
+            assert_eq!(
+                force_scope
+                    .classify_command(binary, "Chromium --user-data-dir=/tmp/accounts/work-other"),
+                Some(true)
+            );
+            assert_eq!(
+                force_scope.classify_command(Path::new("/bin/sh"), &binary.to_string_lossy()),
+                None
+            );
         }
 
         struct ChildGuard(std::process::Child);
@@ -483,7 +748,9 @@ mod platform {
 
             let directory = tempfile::tempdir().unwrap();
             let source = directory.path().join("auth-window.m");
-            let binary = directory.path().join("auth-window");
+            let browser_root = directory.path().join("browser");
+            let binary = browser_root.join("chromium-test/Chromium.app/Contents/MacOS/Chromium");
+            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
             std::fs::write(
                 &source,
                 include_str!("../../../packaging/auth-browser-window-fixture.m"),
@@ -497,7 +764,9 @@ mod platform {
                 .status()
                 .unwrap()
                 .success());
-            let profile = directory.path().join("profile");
+            let account_base = directory.path().join("accounts");
+            let profile = account_base.join("profile");
+            std::fs::create_dir_all(&profile).unwrap();
             let mut child = ChildGuard(
                 Command::new(&binary)
                     .arg(format!("--user-data-dir={}", profile.display()))
@@ -569,6 +838,24 @@ mod platform {
                     );
                 }
             }
+            let config = CloakConfig {
+                repo_root: directory.path().into(),
+                account_base,
+                extension_source: directory.path().join("extension"),
+                cloakbrowser_root: browser_root,
+            };
+            // A fresh process inside the startup grace period must not be
+            // reaped prematurely while its first window may still be opening.
+            let skipped =
+                close_browsers_without_windows_with_min_age(&config, Duration::from_secs(60))
+                    .unwrap();
+            assert_eq!(skipped.closed, 0, "fresh process must respect startup grace");
+
+            let result =
+                close_browsers_without_windows_with_min_age(&config, Duration::ZERO).unwrap();
+            assert_eq!(result.closed, 1, "closed native window should reap Chromium");
+            assert_eq!(result.force_killed, 0, "graceful SIGTERM should suffice");
+            assert_eq!(result.remaining, 0);
             let _ = child.0.kill();
             let _ = child.0.wait();
             reader.join().unwrap();
@@ -637,6 +924,7 @@ mod platform {
                 custom_binary: None,
                 profiles: vec![crate::user_data_dir_needle(Path::new("/tmp/accounts/work"))],
                 include_bare: false,
+                include_all_under_root: false,
             };
             assert_eq!(
                 scope.classify_command(
@@ -735,6 +1023,66 @@ mod platform {
             assert!(bare_browser.0.try_wait().unwrap().is_none());
             assert!(unrelated.0.try_wait().unwrap().is_none());
         }
+
+        #[test]
+        fn force_close_all_reaps_untracked_profile_under_runtime_root_only() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = dir
+                .path()
+                .join("chromium-test/Chromium.app/Contents/MacOS/Chromium");
+            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+            let source = dir.path().join("fixture.c");
+            std::fs::write(
+                &source,
+                "#include <unistd.h>\nint main(void) { for (;;) pause(); }\n",
+            )
+            .unwrap();
+            let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+            assert!(Command::new(compiler)
+                .arg(&source)
+                .arg("-o")
+                .arg(&binary)
+                .status()
+                .unwrap()
+                .success());
+
+            let account_base = dir.path().join("accounts");
+            std::fs::create_dir_all(&account_base).unwrap();
+            let orphaned_profile = dir.path().join("deleted-or-audit-profile");
+            std::fs::create_dir_all(&orphaned_profile).unwrap();
+            let config = CloakConfig {
+                repo_root: dir.path().into(),
+                account_base,
+                extension_source: dir.path().join("extension"),
+                cloakbrowser_root: dir.path().into(),
+            };
+
+            let mut orphaned = ChildGuard(
+                Command::new(&binary)
+                    .arg(format!("--user-data-dir={}", orphaned_profile.display()))
+                    .spawn()
+                    .unwrap(),
+            );
+            let mut unrelated = ChildGuard(Command::new("/bin/sleep").arg("30").spawn().unwrap());
+            thread::sleep(Duration::from_millis(120));
+
+            // Automatic windowless cleanup leaves external/untracked profiles alone.
+            assert_eq!(
+                close_browsers_without_windows_with_min_age(&config, Duration::ZERO)
+                    .unwrap()
+                    .closed,
+                0
+            );
+            assert!(orphaned.0.try_wait().unwrap().is_none());
+
+            // Explicit force-close reaps every Chromium binary inside cloakbrowser_root.
+            let result = close_all(&config).unwrap();
+            orphaned.0.wait().unwrap();
+            assert_eq!(result.closed, 1);
+            assert_eq!(result.force_killed, 0);
+            assert_eq!(result.remaining, 0);
+            assert!(unrelated.0.try_wait().unwrap().is_none());
+        }
     }
 }
 
@@ -754,6 +1102,9 @@ mod platform {
         Err(std::io::Error::other("浏览器进程管理目前仅支持 macOS").into())
     }
     pub(super) fn close_profile(_: &CloakConfig, _: &Path) -> Result<ForceCloseResult> {
+        Err(std::io::Error::other("浏览器进程管理目前仅支持 macOS").into())
+    }
+    pub(super) fn close_browsers_without_windows(_: &CloakConfig) -> Result<ForceCloseResult> {
         Err(std::io::Error::other("浏览器进程管理目前仅支持 macOS").into())
     }
 }

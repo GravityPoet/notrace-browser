@@ -271,6 +271,13 @@ impl AuthCancellationRegistry {
         }
         Ok(false)
     }
+    fn is_active(&self) -> bool {
+        self.0
+            .lock()
+            .map(|active| active.is_some())
+            .unwrap_or(true)
+    }
+
     fn finish(&self, name: &str) {
         if let Ok(mut active) = self.0.lock() {
             if active
@@ -369,6 +376,24 @@ impl LaunchCancellationRegistry {
         };
         cancellation_flag.store(true, Ordering::Release);
         Ok(true)
+    }
+
+    fn has_active_operations(&self) -> bool {
+        if self.closing_all.load(Ordering::Acquire) {
+            return true;
+        }
+        let launches_active = self
+            .active
+            .lock()
+            .map(|active| !active.is_empty())
+            .unwrap_or(true);
+        if launches_active {
+            return true;
+        }
+        self.closing_accounts
+            .lock()
+            .map(|closing| !closing.is_empty())
+            .unwrap_or(true)
     }
 
     fn begin_close_all(&self) -> Result<BrowserCloseGuard, String> {
@@ -1275,6 +1300,35 @@ async fn browser_process_status() -> Result<cloak_core::BrowserProcessStatus, St
 }
 
 #[tauri::command]
+async fn close_browsers_without_windows(
+    cancellations: State<'_, LaunchCancellationRegistry>,
+    auth_cancellations: State<'_, AuthCancellationRegistry>,
+) -> Result<ForceCloseResult, String> {
+    if cancellations.has_active_operations() || auth_cancellations.is_active() {
+        return Ok(ForceCloseResult {
+            closed: 0,
+            force_killed: 0,
+            remaining: 0,
+            seats: None,
+        });
+    }
+    let launch_registry = cancellations.inner().clone();
+    let auth_registry = auth_cancellations.inner().clone();
+    run_blocking(move || {
+        if launch_registry.has_active_operations() || auth_registry.is_active() {
+            return Ok(ForceCloseResult {
+                closed: 0,
+                force_killed: 0,
+                remaining: 0,
+                seats: None,
+            });
+        }
+        cloak_core::close_browsers_without_windows(&config()?).map_err(|err| err.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn license_session_status() -> Result<Option<SeatUsage>, String> {
     run_blocking(|| Ok(cloak_core::license_session_status(&config()?))).await
 }
@@ -1595,6 +1649,7 @@ pub fn run() {
             account_is_running,
             force_close_all_browsers,
             browser_process_status,
+            close_browsers_without_windows,
             license_session_status,
             copy_to_clipboard,
             run_challenge_audit,
@@ -1668,6 +1723,34 @@ mod tests {
         }
         registry.finish("first@example.com");
         assert!(registry.status().unwrap().is_none());
+        assert!(!registry.is_active());
+    }
+
+    #[test]
+    fn registries_report_active_operations_for_windowless_cleanup_guard() {
+        let launches = super::LaunchCancellationRegistry::default();
+        assert!(!launches.has_active_operations());
+        let flag = launches.begin("alpha@example.com").unwrap();
+        assert!(launches.has_active_operations());
+        launches.finish("alpha@example.com", &flag);
+        assert!(!launches.has_active_operations());
+
+        let close_all_guard = launches.begin_close_all().unwrap();
+        assert!(launches.has_active_operations());
+        drop(close_all_guard);
+        assert!(!launches.has_active_operations());
+
+        let close_account_guard = launches.begin_close_account("alpha@example.com").unwrap();
+        assert!(launches.has_active_operations());
+        drop(close_account_guard);
+        assert!(!launches.has_active_operations());
+
+        let auth = super::AuthCancellationRegistry::default();
+        assert!(!auth.is_active());
+        let _auth_flag = auth.begin("alpha@example.com").unwrap();
+        assert!(auth.is_active());
+        auth.finish("alpha@example.com");
+        assert!(!auth.is_active());
     }
 
     use super::*;

@@ -52,6 +52,7 @@ commands.allow = [
   "account_is_running",
   "force_close_all_browsers",
   "browser_process_status",
+  "close_browsers_without_windows",
   "license_session_status",
   "copy_to_clipboard",
   "run_challenge_audit",

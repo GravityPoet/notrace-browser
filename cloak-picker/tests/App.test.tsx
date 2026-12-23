@@ -15,6 +15,7 @@ import App, {
   readMockAccountsForTest,
   resetMockCommandsForTest,
   setMockRunningAccountForTest,
+  setMockWindowlessCleanupForTest,
   setMockAuthorizedNameForTest,
   setMockCloseSeatsForTest,
   setMockBrokerAccountsForTest,
@@ -492,6 +493,28 @@ describe("Cloak Picker dialog regressions", () => {
     await settle(5_300);
     expect(document.body.textContent).toContain("上游席位已释放，可以启动浏览器了");
   }, 14_000);
+
+  it("reaps a windowless Chromium process before checking the seat", async () => {
+    setMockCloseSeatsForTest({ active: 1, limit: 1 });
+    setMockRunningAccountForTest("demo-alpha@example.com");
+    setMockWindowlessCleanupForTest(1);
+    await settle(2_300);
+    expect(mockCommandCountForTest("close_browsers_without_windows")).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain("浏览器窗口已退出");
+    expect(document.body.textContent).toContain("上游仍占用席位 1/1");
+    setMockCloseSeatsForTest({ active: 0, limit: 1 });
+    await settle(5_300);
+    expect(document.body.textContent).toContain("上游席位已释放，可以启动浏览器了");
+  }, 14_000);
+
+  it("reports immediate seat release when a windowless Chromium process is reaped cleanly", async () => {
+    setMockCloseSeatsForTest({ active: 0, limit: 1 });
+    setMockWindowlessCleanupForTest(1);
+    await settle(2_300);
+    expect(mockCommandCountForTest("close_browsers_without_windows")).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain("浏览器窗口已退出，上游席位已释放，可以启动浏览器了");
+    expect(document.querySelector(".warningToast")).toBeNull();
+  }, 8_000);
 
   it("does not claim a released seat when the upstream query is unavailable", async () => {
     setMockCloseSeatsForTest(null);
